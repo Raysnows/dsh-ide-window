@@ -24,6 +24,7 @@ const install = read('install.md')
 const lspInstall = read('lsp-install.md')
 const lspRemove = read('lsp-remove.md')
 const lspPhpInstall = read('lsp-php-install.md')
+const lspJavaRemove = read('lsp-java-remove.md')
 const bundle = readFileSync(join(here, '..', 'client.js'), 'utf8')
 
 check(navigation.length > 2000 && install.length > 1000, 'both guides are substantial',
@@ -44,6 +45,7 @@ check(lspInstall.length < 3500, 'the generic LSP install guide stays compact', `
 check(bundle.includes('# 给 AI：在 DSH 里安装'), 'the bundle carries the language-server install guide')
 check(bundle.includes('# 给 AI：从 DSH 卸载'), 'the bundle carries the language-server remove guide')
 check(bundle.includes('# 给 AI：在 DSH 里安装 PHP 语言服务'), 'the bundle carries the PHP install guide')
+check(bundle.includes('# 给 AI：从 DSH 卸载 Java 语言服务'), 'the bundle carries the Java remove guide')
 check(bundle.includes('--iw-font-mono') && bundle.includes('.iw-font-preview-code'),
   'the inlined font stylesheet (src/client/font.css) is in the bundle')
 for (const [needle, label] of [
@@ -78,6 +80,17 @@ for (const [guide, name] of [[lspInstall, 'generic'], [lspPhpInstall, 'PHP']]) {
   check(guide.includes('用户不需要验证'), `${name} LSP install guide explicitly skips user verification`)
   check(!/^##\s+\d+\.\s*验证/mu.test(guide), `${name} LSP install guide has no verify section`)
 }
+
+check(lspJavaRemove.length > 800, 'the Java remove guide is substantial', `${lspJavaRemove.length} bytes`)
+for (const [needle, label] of [
+  ['dsh-lsp-java', 'Java remove: names dsh-lsp-java'],
+  ['config.servers', 'Java remove: edits the servers map'],
+  ['cordis.patch.yml', 'Java remove: backs up the patch file'],
+  ['--prefix "$HOME/.local/lib/dsh-lsp"', 'Java remove: handles the per-user install'],
+  ['npm uninstall -g dsh-lsp-java', 'Java remove: also covers a global install'],
+  ['npm.cmd uninstall', 'Java remove: has Windows commands'],
+  ['lsp-data/dsh-lsp-java', 'Java remove: names the index to clean up'],
+]) check(lspJavaRemove.includes(needle), `Java remove guide: ${label}`)
 
 
 // 导航引导：AI 要照着装的每一步都得在（服务器现在是 dsh-lsp-java 这个 npm 包）。

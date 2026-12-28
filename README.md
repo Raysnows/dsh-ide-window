@@ -96,7 +96,7 @@ DSH 的「发现」页读的是**插件索引**，官方不内置任何索引源
 - 标签页：多标签、中键关闭、右键菜单（关闭其他/全部/未修改/左侧/右侧/只读、复制路径）
 - 返回对话：工具栏左上角的对话泡泡按钮（桌面端在窗口条左侧）；悬停立即显示当前快捷键
 - 使用反馈：工具栏右侧的「使用反馈」打开两个 GitHub Issue 模板入口（报告 Bug / 体验建议），也可以查看已有反馈
-- 语言服务更新提示：重启后首次进入代码工作区时自动检查 `dsh-lsp-java` 是否有新版；有更新时右上角提示，点击直接打开「设置 → 代码工作区 → 语言服务」
+- 语言服务更新提示：重启后首次进入代码工作区时自动检查 `dsh-lsp-java` / `dsh-lsp-php` / `dsh-lsp-kotlin` 是否有新版；有更新时右上角提示，点击直接打开「设置 → 代码工作区 → 语言服务」
 - 源码视图：行号、按语言着色、状态栏（行数/语言/编码/实时状态）、只读
 - VCS 变更条：绿=新增、蓝=修改、红=删除位置，数据来自 `git diff HEAD -U0`
 - 实时刷新：每个展开目录挂一条变更流；窗口重新聚焦时重读当前标签
@@ -237,6 +237,8 @@ DSH 的 LSP 是可选能力，插件只消费它。没装时进入代码工作�
 Java 导航现在由 [`dsh-lsp-java`](https://www.npmjs.com/package/dsh-lsp-java) 提供：一个**只读的 stdio 语言服务器**（约 600 KB 的 npm 包），用 tree-sitter 建索引，只实现 DSH 用到的四个操作——定义、引用、实现、悬停。不跑编译、不写工作区（索引在 `~/.dsh/lsp-data/dsh-lsp-java`），**不需要账号，也不用下载几百 MB 的 IDE**。1000 个 Java 文件的仓库冷索引约 1 秒，暖启动几十毫秒。
 
 Kotlin 走同级仓库的 [`dsh-lsp-kotlin`](https://github.com/simons-jiang/dsh-lsp-kotlin)（和 `dsh-lsp-java` 同构的只读服务器）：tree-sitter-kotlin 建索引，只做定义 / 引用 / 实现 / 悬停，外加文件大纲。设置 →「代码工作区」→「语言服务」里的 Kotlin 一行点「安装」给出 `npm install -g dsh-lsp-kotlin` 的引导，配置片段是 `<node>` + `<prefix>/dsh-lsp-kotlin/bin/dsh-lsp-kotlin.mjs --stdio`、`.kt` / `.kts` → `kotlin`。索引默认在 `~/.dsh/lsp-data/dsh-lsp-kotlin`，不写工作区；不需要 JDK，不跑 Gradle/Maven，也不查 stdlib / 外部 jar。精度限于语法层启发式（不做泛型替换，没有补全 / 诊断），边界与 Java 版相同。
+
+设置 →「代码工作区」→「语言服务」里，`dsh-lsp-java`、`dsh-lsp-php`、`dsh-lsp-kotlin` 安装后会显示本地版本并支持「检查更新」「更新」和「卸载」；更新或卸载完成后按提示完全重启 DSH 生效。
 
 ### 把引导交给 AI（推荐）
 

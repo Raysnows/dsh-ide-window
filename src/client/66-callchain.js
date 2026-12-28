@@ -103,6 +103,26 @@ function ideKotlinDeclarations(lines, from, to) {
 }
 
 /**
+ * Kotlin 本地调用的同文件唯一声明。
+ *
+ * 语言服务没给定义时（例如尾随 lambda 在旧版 dsh-lsp-kotlin 里被算少一个
+ * 实参），无接收者的调用可以落到同文件里的唯一同名 fun 上；带接收者或同名
+ * 重载时返回 undefined，不猜。
+ */
+function ideKotlinSameFileCalleeOf(lines, call) {
+  if (!Array.isArray(lines) || call === undefined) return undefined
+  const name = String(call.name ?? '')
+  if (name === '') return undefined
+  const position = call.position ?? {}
+  const line = String(lines[position.line] ?? '')
+  const before = line.slice(0, Math.max(0, Number(position.character) || 0)).replace(/\s+$/, '')
+  if (before.endsWith('.') || before.endsWith('::')) return undefined
+  const declarations = ideKotlinDeclarations(lines, 0, lines.length)
+    .filter((entry) => entry.name === name && entry.index !== position.line)
+  return declarations.length === 1 ? declarations[0] : undefined
+}
+
+/**
  * Language adapters for the call chain.
  *
  * The shared walk (LSP lookup, recursion guard, tree building) never branches
@@ -1268,7 +1288,13 @@ async function ideChainCalleesOf(store, root, options = {}) {
         })
         continue
       }
-      const target = entry.target
+      let target = entry.target
+      if (target === undefined && ideLangOf(root.path) === 'kotlin') {
+        const local = ideKotlinSameFileCalleeOf(lines, call)
+        if (local !== undefined) {
+          target = { path: root.path, line: local.index + 1, character: local.column }
+        }
+      }
       if (target === undefined) {
         result.missed += 1
         result.missedCalls.push({

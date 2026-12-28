@@ -1302,8 +1302,10 @@ function ideCreateStore(refs) {
     lspKnown: {},
     /** 点到没有服务器的语言时显示的安装引导（`{ id }` 或 null）。 */
     lspPrompt: null,
-    /** 进入工作区时查到的语言服务新版本：`{ installed, latest }`，或 null。 */
+    /** 进入工作区时查到的语言服务新版本：`{ package, installed, latest }`，或 null。 */
     lspUpdateNotice: null,
+    /** 排队等待提示的其余语言服务更新（同一时间只显示一张提示卡）。 */
+    lspUpdateQueue: [],
     /** What the Host resolved on its own, shown as a hint in settings. */
     mavenRepoDetected: '',
     /** Whether the detected repository actually exists on disk. */
@@ -3011,8 +3013,24 @@ function ideCreateStore(refs) {
     },
     /** Show a transient toast (empty clears it); `tone` overrides the guess. */
     setNotice: (liveNotice, tone) => showNotice(liveNotice, tone),
-    /** Show or clear the top-right language-service update notice. */
-    setLspUpdateNotice: (notice) => patch({ lspUpdateNotice: notice ?? null }),
+    /** Show a single update notice, or clear the notice and the waiting queue. */
+    setLspUpdateNotice: (notice) => patch(notice === null || notice === undefined
+      ? { lspUpdateNotice: null, lspUpdateQueue: [] }
+      : { lspUpdateNotice: notice, lspUpdateQueue: [] }),
+    /** Show the first update notice and queue the rest for later dismissals. */
+    setLspUpdateNotices: (notices) => {
+      const list = Array.isArray(notices)
+        ? notices.filter((notice) => notice !== null && notice !== undefined)
+        : []
+      patch({ lspUpdateNotice: list[0] ?? null, lspUpdateQueue: list.slice(1) })
+    },
+    /** Advance to the next queued language-service update, if any. */
+    dismissLspUpdateNotice: () => {
+      const queue = Array.isArray(getState().lspUpdateQueue) ? getState().lspUpdateQueue : []
+      patch(queue.length > 0
+        ? { lspUpdateNotice: queue[0], lspUpdateQueue: queue.slice(1) }
+        : { lspUpdateNotice: null })
+    },
     /** Git 操作的消息同时显示在顶部与 Git 窗口标题处；其他消息不会进入 Git 窗口。 */
     setGitNotice: (liveNotice, tone) => showNotice(liveNotice, tone, 'git'),
     /** Re-read everything the panel shows; the panel also re-resolves its target. */

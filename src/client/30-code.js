@@ -1189,16 +1189,20 @@ function IdeCodeView({ tab, tr, store, navigate }) {
     store.setNotice(tr('querying'))
     try {
       const lineText = lines[position.line] ?? ''
-      // 声明判定、jar 查找和文本声明搜索都只对 Java 成立；配置类文件里
-      // 别处的同名 Java 成员不是这个符号的定义。
+      // jar 查找和文本声明搜索都只对 Java 成立；配置类文件里别处的同名
+      // Java 成员不是这个符号的定义。
       const javaFallbacks = ideJavaFallbacksApply(tab.path)
+      const kotlinFallbacks = ideLangOf(tab.path) === 'kotlin'
       // A click that lands on a declaration asks for the implementation; a click
       // on a call asks for the declaration. The line itself says which one it is
       // — except in a type position (`extends ServiceImpl<…>`), where "the
       // declaration" is the class itself and its "implementations" are every
       // subclass, which is not what the click means.
       const typePosition = javaFallbacks && ideTypePositionAt(lineText, position.character, name)
-      const declaresHere = javaFallbacks && ideIsMethodDeclaration(lineText, name) && !typePosition
+      // Kotlin interface methods need the same declaration → implementation
+      // step; their "fun name" shape belongs in the detection even though the
+      // Java text fallbacks below must stay off for Kotlin.
+      const declaresHere = ideIsMethodDeclarationIn(tab.path, lines, position.line, name) && !typePosition
       let outcome
       let setupHint
       try {
@@ -1280,14 +1284,17 @@ function IdeCodeView({ tab, tr, store, navigate }) {
         return
       }
       // A type name: the workspace declaration wins over a published jar copy.
-      if (javaFallbacks && await openLocalType(name)) return
+      if ((javaFallbacks || kotlinFallbacks) && await openLocalType(name)) return
       // A type from a dependency: its source is readable when the artifact ships
       // `-sources`, which is true for everything this workspace imports.
       // The server's project model can miss the declaring module; the file is
       // still in the workspace, so the declaration is one search away. This
       // comes before the jar copy: the workspace file is the real source.
       if (javaFallbacks && await openLocalDeclaration(name, position)) return
-      if (javaFallbacks && await openFromJar(name, position, typePosition)) return
+      // Kotlin 的本地调用先在同一文件里找唯一声明；外部依赖再走 Maven
+      // sources jar 的兜底，和 Java 的 openFromJar 共用一条链路。
+      if (kotlinFallbacks && await openLocalKotlinDeclaration(name, position)) return
+      if ((javaFallbacks || kotlinFallbacks) && await openFromJar(name, position, typePosition)) return
       // 这个语言在「语言服务」目录里、但还没接服务器：把安装引导直接摆出来，
       // 比「未找到定义」有用得多（用户点了没反应时，缺的是服务而不是索引）。
       if (setupHint !== undefined) {
@@ -1311,14 +1318,7 @@ function IdeCodeView({ tab, tr, store, navigate }) {
    * A class from a dependency is used by its simple name; the import is the only
    * place the package is stated.
    */
-  const ideImportedFqn = (simpleName) => {
-    const pattern = new RegExp(`^\\s*import\\s+(?:static\\s+)?([\\w.]+\\.${simpleName});`)
-    for (const text of lines) {
-      const match = pattern.exec(text)
-      if (match !== null) return match[1]
-    }
-    return ''
-  }
+  const ideImportedFqn = (simpleName) => ideImportedFqnOf(lines, simpleName)
 
   /**
    * Last resort: find a method declaration by text in the workspace.
@@ -1408,6 +1408,24 @@ function IdeCodeView({ tab, tr, store, navigate }) {
     return true
   }
 
+  /**
+   * Kotlin 的本地调用在语言服务没给定义时的同文件兜底。
+   *
+   * 只认无接收者的调用和唯一同名声明：带接收者时同名方法可能属于别的类。
+   */
+  const openLocalKotlinDeclaration = async (name, position) => {
+    if (typeof name !== 'string' || name === '') return false
+    const lineText = String(lines[position.line] ?? '')
+    if (ideReceiverToken(lineText.slice(0, Math.max(0, position.character))) !== '') return false
+    const declarations = ideKotlinDeclarations(lines, 0, lines.length)
+      .filter((entry) => entry.name === name && entry.index !== position.line)
+    if (declarations.length !== 1) return false
+    const pick = declarations[0]
+    if (!store.openAt(tab.path, pick.index + 1)) return false
+    store.setNotice(`\u2192 ${ideBasename(tab.path)}:${pick.index + 1}`)
+    return true
+  }
+
 /**
  * Whether one line declares `name` as a method.
  *
@@ -1435,6 +1453,65 @@ function ideIsMethodDeclaration(text, name) {
   // `service.` / `page =` say a call or an assignment, not a return type.
   if (/[.=(,+\-*/&|!?:]$/.test(before)) return false
   return /(?:^|\s)[A-Za-z_$][\w$.]*(?:<[^()]*>)?(?:\[\])?$/.test(before)
+}
+
+/**
+ * Whether the line at `line` declares `name` as a method in a language the
+ * client can recognise syntactically.
+ *
+ * Java writes "Type name" before an opening parenthesis while Kotlin writes
+ * "fun [<T>] [Receiver.]name"; the Java pattern cannot read the Kotlin forms
+ * with modifiers, type parameters or an extension receiver. Recognizing the
+ * declaration is what makes a double click on a contract method ask the
+ * language server for the implementation, so Kotlin reuses the function
+ * scanner from call-chain attribution instead of being squeezed through the
+ * Java shape. Other languages return false here: their Java text fallbacks
+ * stay off.
+ */
+function ideIsMethodDeclarationIn(path, lines, line, name) {
+  if (typeof name !== 'string' || name === '') return false
+  if (!Array.isArray(lines)) return false
+  const index = Number.isFinite(line) ? Math.floor(line) : -1
+  if (index < 0 || index >= lines.length) return false
+  if (ideLangOf(path) === 'kotlin') {
+    return ideKotlinDeclarations(lines, index, index + 1).some((entry) => entry.name === name)
+  }
+  if (!ideJavaFallbacksApply(path)) return false
+  return ideIsMethodDeclaration(lines[index] ?? '', name)
+}
+
+/**
+ * The fully qualified name an import binds for `simpleName`.
+ *
+ * Java imports end with a semicolon; Kotlin imports have no semicolon and can
+ * alias the name with `as`. Both forms are understood so a Kotlin call can use
+ * the same Maven sources-jar fallback as Java.
+ */
+function ideImportedFqnOf(lines, simpleName) {
+  if (!Array.isArray(lines) || typeof simpleName !== 'string' || simpleName === '') return ''
+  const escaped = ideRegexEscape(simpleName)
+  const direct = new RegExp(`^\\s*import\\s+(?:static\\s+)?([\\w.]+\\.${escaped})\\s*;?\\s*$`)
+  const alias = new RegExp(`^\\s*import\\s+([\\w.]+)\\s+as\\s+${escaped}\\s*;?\\s*$`)
+  for (const text of lines) {
+    const line = String(text ?? '')
+    const match = direct.exec(line) ?? alias.exec(line)
+    if (match !== null) return match[1]
+  }
+  return ''
+}
+
+/**
+ * Whether a Kotlin line declares the type `name`.
+ *
+ * Kotlin declares data/enum/annotation classes, objects and fun interfaces in
+ * addition to plain classes; the Java shape does not recognise those.
+ */
+function ideIsKotlinTypeDeclaration(text, name) {
+  if (typeof text !== 'string' || typeof name !== 'string' || name === '') return false
+  const trimmed = text.trimStart()
+  if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return false
+  const pattern = new RegExp(`^\\s*(?:(?:public|private|protected|internal|open|final|abstract|sealed|data|inner|enum|annotation|value|inline|expect|actual|external|companion)\\s+)*(?:class|interface|object|fun\\s+interface)\\s+${ideRegexEscape(name)}\\b`)
+  return pattern.test(text)
 }
 
 /**
@@ -1538,11 +1615,16 @@ function ideJarFqnOfLspSource(location) {
 
 function ideJarMethodCanOpen(lines, target, clickedLine, name) {
   if (!ideJarTargetCanOpen(lines, target)) return false
-  const declaration = lines[target] ?? ''
-  const next = lines[target + 1] ?? ''
   const open = String.fromCharCode(123)
-  const hasBody = declaration.includes(open) || (next.includes(open) && /[)]/.test(declaration))
-  return hasBody || ideIsMethodDeclaration(clickedLine, name)
+  const last = Math.min(lines.length, target + 16)
+  for (let index = target; index < last; index += 1) {
+    const text = String(lines[index] ?? '')
+    const brace = text.indexOf(open)
+    const semi = text.indexOf(';')
+    if (brace >= 0 && (semi < 0 || brace < semi)) return true
+    if (semi >= 0) break
+  }
+  return ideIsMethodDeclaration(clickedLine, name)
 }
 
 /**
@@ -1593,13 +1675,19 @@ function idePickDeclaration(candidates, arityOf, callArity) {
   const openLocalType = async (name) => {
     const root = store.getState().rootPath
     if (root === '' || typeof name !== 'string' || name === '') return false
-    const found = await ideGrepQuery(root, `\\b(?:class|interface|enum|record|@interface)\\s+${ideRegexEscape(name)}\\b`, {
-      extensions: ['java'],
+    const kotlin = ideLangOf(tab.path) === 'kotlin'
+    const pattern = kotlin
+      ? `\\b(?:class|interface|object)\\s+${ideRegexEscape(name)}\\b`
+      : `\\b(?:class|interface|enum|record|@interface)\\s+${ideRegexEscape(name)}\\b`
+    const found = await ideGrepQuery(root, pattern, {
+      extensions: kotlin ? ['kt', 'kts'] : ['java'],
       caseSensitive: true,
     })
     if (found.ok !== true) return false
-    const declarations = found.matches.filter((match) => ideIsTypeDeclaration(match?.text, name))
-    const pick = declarations.find((match) => String(match?.path ?? '').split('/').pop() === `${name}.java`) ?? declarations[0]
+    const declarations = found.matches.filter((match) => (kotlin
+      ? ideIsKotlinTypeDeclaration(match?.text, name)
+      : ideIsTypeDeclaration(match?.text, name)))
+    const pick = declarations.find((match) => String(match?.path ?? '').split('/').pop() === `${name}.${kotlin ? 'kt' : 'java'}`) ?? declarations[0]
     if (pick === undefined) return false
     if (!store.openAt(pick.path, pick.line)) return false
     store.setNotice(`\u2192 ${ideBasename(pick.path)}:${pick.line}`)
@@ -1757,7 +1845,7 @@ function idePickDeclaration(candidates, arityOf, callArity) {
     const imported = ideImportedFqn(owner)
     // 同包类型没有 import：jar 源码里 `@Import(MapperScannerRegistrar.class)`
     // 就是同包引用，按当前文件的 package 补全，否则这类点击永远找不到源码。
-    const packageName = (lines.find((text) => /^\s*package\s+[\w.]+\s*;/.test(text ?? '')) ?? '')
+    const packageName = (lines.find((text) => /^\s*package\s+[\w.]+/.test(text ?? '')) ?? '')
       .replace(/^\s*package\s+/, '')
       .replace(/\s*;.*$/, '')
       .trim()
@@ -1909,8 +1997,7 @@ function idePickDeclaration(candidates, arityOf, callArity) {
     // 左右两边就会来自两个不同的方法（用户实测）。先把点击点解析成它的真实
     // 声明位置，再以这个声明为中心查左右两边。
     const clickedLine = String(lines[position.line] ?? '')
-    const declaresHere = ideJavaFallbacksApply(tab.path)
-      && ideIsMethodDeclaration(clickedLine, name)
+    const declaresHere = ideIsMethodDeclarationIn(tab.path, lines, position.line, name)
       && !ideTypePositionAt(clickedLine, position.character, name)
     let located = []
     try {

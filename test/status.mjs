@@ -10,7 +10,7 @@
  * These fixtures are the exact shapes `git status --porcelain=v1 -z` prints,
  * including the rename/copy pair whose second field has no status prefix.
  */
-import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, LSP_SOURCE_JAR_BUDGET_DEFAULT } from '../index.js'
+import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, lspUpdateCommand, lspUpdatePackageOf, LSP_SOURCE_JAR_BUDGET_DEFAULT } from '../index.js'
 import { macPlatform, windowsPlatform, platform } from '../platform/index.js'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -316,6 +316,18 @@ check(compareLspVersions('1.0.0-rc.1', '1.0.0') < 0, 'a prerelease is older than
 check(compareLspVersions('1.0.0', '1.0.0-rc.1') > 0, 'the stable release beats its candidate')
 check(compareLspVersions('1.0.0-rc.2', '1.0.0-rc.10') < 0, 'prerelease numbers compare numerically')
 check(compareLspVersions('1.0.0+build.1', '1.0.0') === 0, 'build metadata is ignored')
+
+console.log('\n语言服务的更新包参数')
+check(lspUpdatePackageOf({}) === 'dsh-lsp-java', 'omitting package keeps the Java default')
+check(lspUpdatePackageOf({ package: 'dsh-lsp-php' }) === 'dsh-lsp-php', 'PHP is allowed to use the update route')
+check(lspUpdatePackageOf({ package: 'dsh-lsp-kotlin' }) === 'dsh-lsp-kotlin', 'Kotlin is allowed to use the update route')
+let unsupportedPackage = ''
+try {
+  await lspUpdateCommand({ action: 'status', package: 'left-pad' })
+} catch (error) {
+  unsupportedPackage = error.code
+}
+check(unsupportedPackage === 'unsupported-package', 'other packages are refused before any npm call', unsupportedPackage)
 
 console.log('\n升级失败要能把命令原样贴出来')
 check(shellCommandLine('npm', ['install', 'dsh-lsp-java@0.0.2', '--prefix', '/Users/x/.local/lib/dsh-lsp'])

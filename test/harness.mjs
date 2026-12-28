@@ -453,6 +453,19 @@ check(store.getState().lspUpdateNotice?.installed === '0.1.0' && store.getState(
   'the store keeps the language-service update notice')
 store.setLspUpdateNotice(null)
 check(store.getState().lspUpdateNotice === null, 'the language-service update notice can be dismissed')
+store.setLspUpdateNotices([
+  { package: 'dsh-lsp-java', installed: '0.1.0', latest: '0.2.0' },
+  { package: 'dsh-lsp-kotlin', installed: '0.0.3', latest: '0.0.4' },
+])
+check(store.getState().lspUpdateNotice?.package === 'dsh-lsp-java'
+  && store.getState().lspUpdateQueue?.length === 1,
+  'several outdated language servers queue their update notices')
+store.dismissLspUpdateNotice()
+check(store.getState().lspUpdateNotice?.package === 'dsh-lsp-kotlin'
+  && store.getState().lspUpdateQueue?.length === 0,
+  'dismissing one notice advances to the next queued language server')
+store.setLspUpdateNotice(null)
+check(store.getState().lspUpdateNotice === null, 'clearing the update notice also clears the queue')
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 store.rememberSession('session-1')
@@ -1674,6 +1687,15 @@ jarStore.closeTab(jarTab.path)
     'an inherited/interface stub is not a navigation target for a call')
   check(canOpen(['class ReconBillRepositoryImpl {', '  public T getById(Serializable id) {', '    return mapper.selectById(id);', '  }'], 1, call, 'getById') === true,
     'a concrete jar method still opens')
+  check(canOpen([
+    'class ExcelExportUtil {',
+    '  public static Workbook exportExcel(ExportParams entity, Class<?> pojoClass,',
+    '      List<ExcelExportEntity> entityList) {',
+    '    return null;',
+    '  }',
+    '}',
+  ], 1, 'val workbook = ExcelExportUtil.exportExcel(a, b, c)', 'exportExcel') === true,
+  'a multi-line concrete method signature still opens')
   check(canOpen(['class Base {'], -1, call, 'getById') === false,
     'a method missing from the jar file never opens the file top')
   const declaration = '  T getById(Serializable id);'
@@ -1912,6 +1934,50 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
   check(matcher('    public DataResponse<PageRespVo<X>> selectPage(Query q) {', 'selectPage') === true,
     '普通方法声明仍然是声明')
   check(matcher('        service.page(query);', 'page') === false, '调用不是声明')
+  const kotlinFragment = readFileSync(new URL('../src/client/66-callchain.js', import.meta.url), 'utf8')
+  const kotlinWordsAt = kotlinFragment.indexOf('const IDE_CHAIN_CALL_WORDS = new Set([')
+  const kotlinWords = kotlinFragment.slice(kotlinWordsAt, kotlinFragment.indexOf('])', kotlinWordsAt) + 2)
+  const methodDeclarationIn = new Function([
+    sourceFunction('ideLangOf', '10-core.js'),
+    sourceFunction('ideJavaFallbacksApply', '65-lsp.js'),
+    sourceFunction('ideIsMethodDeclaration', '30-code.js'),
+    kotlinWords,
+    sourceFunction('ideChainCodeLines', '66-callchain.js'),
+    sourceFunction('ideKotlinDeclarations', '66-callchain.js'),
+    sourceFunction('ideIsMethodDeclarationIn', '30-code.js'),
+    'return ideIsMethodDeclarationIn',
+  ].join('\n'))()
+  check(methodDeclarationIn('src/A.kt', ['    fun updateStatusByTaskIds(taskIdList: List<Long>)'], 0, 'updateStatusByTaskIds') === true,
+    'a Kotlin interface method is recognised as a declaration')
+  check(methodDeclarationIn('src/A.kt', ['    suspend fun <T> transform(value: T): T'], 0, 'transform') === true,
+    'Kotlin modifiers and type parameters do not hide a declaration')
+  check(methodDeclarationIn('src/A.kt', ['    fun List<String>.joined(separator: String = ",")'], 0, 'joined') === true,
+    'a Kotlin extension function is still a method declaration')
+  check(methodDeclarationIn('src/A.kt', ['        updateStatusByTaskIds(taskIdList)'], 0, 'updateStatusByTaskIds') === false,
+    'a Kotlin call is not a declaration')
+  check(methodDeclarationIn('src/A.yml', ['    fun updateStatusByTaskIds(taskIdList: List<Long>)'], 0, 'updateStatusByTaskIds') === false,
+    'the Kotlin declaration shape is not applied to other languages')
+  const importFqnOf = new Function([
+    sourceFunction('ideRegexEscape', '65-lsp.js'),
+    sourceFunction('ideImportedFqnOf', '30-code.js'),
+    'return ideImportedFqnOf',
+  ].join('\n'))()
+  check(importFqnOf(['import cn.afterturn.easypoi.excel.ExcelExportUtil'], 'ExcelExportUtil') === 'cn.afterturn.easypoi.excel.ExcelExportUtil',
+    'a Kotlin import without a semicolon binds the full class name')
+  check(importFqnOf(['import cn.afterturn.easypoi.excel.ExcelExportUtil;'], 'ExcelExportUtil') === 'cn.afterturn.easypoi.excel.ExcelExportUtil',
+    'a Java import keeps working')
+  check(importFqnOf(['import com.example.Api as Contract'], 'Contract') === 'com.example.Api',
+    'a Kotlin import alias resolves to the original FQN')
+  const kotlinType = new Function([
+    sourceFunction('ideRegexEscape', '65-lsp.js'),
+    sourceFunction('ideIsKotlinTypeDeclaration', '30-code.js'),
+    'return ideIsKotlinTypeDeclaration',
+  ].join('\n'))()
+  check(kotlinType('data class ExportParams(val x: String)', 'ExportParams') === true
+    && kotlinType('enum class Kind { A }', 'Kind') === true
+    && kotlinType('fun interface Handler', 'Handler') === true
+    && kotlinType('fun use() { ExportParams() }', 'ExportParams') === false,
+    'Kotlin data/enum/fun-interface declarations are types, calls are not')
   const receiverOf = new Function(`${sourceFunction('ideReceiverToken', '65-lsp.js')}\nreturn ideReceiverToken`)()
   const declaredTypeOf = new Function(`${sourceFunction('ideDeclaredType', '65-lsp.js')}\nreturn ideDeclaredType`)()
   const receiverChain = new Function(`${sourceFunction('ideReceiverChain', '65-lsp.js')}\nreturn ideReceiverChain`)()
@@ -1936,6 +2002,11 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
       ${sourceFunction('ideDeclarationPattern', '65-lsp.js')}
       ${sourceFunction('ideLangOf', '10-core.js')}
       ${sourceFunction('ideJavaFallbacksApply', '65-lsp.js')}
+      ${kotlinWords}
+      ${sourceFunction('ideChainCodeLines', '66-callchain.js')}
+      ${sourceFunction('ideKotlinDeclarations', '66-callchain.js')}
+      ${sourceFunction('ideIsMethodDeclarationIn', '30-code.js')}
+      ${sourceFunction('ideIsKotlinTypeDeclaration', '30-code.js')}
       ${grabSource('ideJarFqnOfLspSource', '30-code.js')}
       ${sourceFunction('ideAccessorProperty', '65-lsp.js')}
       ${grabSource('ideMapperLooksLikeMapper', '30-code.js')}
@@ -1943,24 +2014,29 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
       ${grabSource('ideTypePositionAt', '30-code.js')}
       ${grabSource('ideDeclarationCandidates', '30-code.js')}
       ${fallback}
+      ${grabSource('openLocalKotlinDeclaration', '30-code.js')}
       ${mapperJump}
       ${typeLookup}
       ${implementation}
       ${source}
       return { jump: jumpToDefinition }`,
     )
+    const opens = []
     const store = {
       setNotice: (text) => notices.push(text),
-      openAt: () => opened,
+      openAt: (path, line) => {
+        opens.push([path, line])
+        return opened
+      },
       getState: () => ({ lastLoadMs: 7, rootPath: '/ws' }),
     }
     const api = factory(
       store,
-      { path: 'pkg/B.java' },
+      options.tab ?? { path: 'pkg/B.java' },
       (key) => key,
       navigate,
       (popup) => popups.push(popup),
-      async () => false,
+      options.openFromJar ?? (async () => false),
       () => ({ x: 1, y: 2 }),
       (path) => path.split('/').pop(),
       // 注解属性走另一条分支：这个桩返回空，表示当前行不在注解参数里。
@@ -1985,7 +2061,7 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
       // 语言服务目录不在这个测试的沙箱里：桩成「没有可引导的条目」，走原来的提示。
       () => undefined,
     )
-    return { api, notices, popups }
+    return { api, notices, popups, opens }
   }
 
   const single = build({ definition: async () => ({ locations: [{ path: 'pkg/B.java', line: 12 }], ms: 5 }) }, true)
@@ -2131,6 +2207,105 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
   const implementationNotice = String(withImplementation.notices.slice(-1)[0] ?? '')
   check(implementationNotice.includes('OrderClearingServiceImpl.java:332') && implementationNotice.includes('implementationLabel'),
     'a declaration click opens its implementation', implementationNotice)
+
+  // Kotlin 接口方法声明：语言服务的 definition 就是接口自己，必须再问一次
+  // implementation，不能像普通符号那样停在原地。
+  {
+    const asked = []
+    const opened = []
+    const kotlinPath = 'sdp-curation-service/src/main/kotlin/tech/tiangong/sdp/service/AiDesignTaskService.kt'
+    const kotlinImpl = 'sdp-curation-service/src/main/kotlin/tech/tiangong/sdp/service/impl/AiDesignTaskServiceImpl.kt'
+    const kotlinBuild = build({
+      definition: async (_path, _position, _name, options) => {
+        asked.push({ kind: 'definition', options })
+        return { locations: [{ path: kotlinPath, line: 4, character: 8 }], ms: 4 }
+      },
+    }, true, {
+      tab: { path: kotlinPath },
+      lines: [
+        'package tech.tiangong.sdp.service',
+        '',
+        'interface AiDesignTaskService {',
+        '    fun updateStatusByTaskIds(taskIdList: List<Long>)',
+        '}',
+      ],
+      lsp: async (payload) => {
+        asked.push({ kind: 'lsp', operation: payload.operation })
+        if (payload.operation === 'goToImplementation') {
+          return { locations: [{ path: kotlinImpl, line: 23, character: 17 }] }
+        }
+        return { locations: [] }
+      },
+      openLspJarLocation: async () => false,
+    })
+    await kotlinBuild.api.jump('updateStatusByTaskIds', { line: 3, character: 8 }, { clientX: 10, clientY: 10 })
+    const kotlinNotice = String(kotlinBuild.notices.slice(-1)[0] ?? '')
+    check(asked[0]?.options?.implementationFallback === true,
+      'a Kotlin interface method declaration lets the definition step fall back to implementations',
+      JSON.stringify(asked[0]))
+    check(asked.some((entry) => entry.kind === 'lsp' && entry.operation === 'goToImplementation'),
+      'a Kotlin declaration click queries goToImplementation', JSON.stringify(asked))
+    check(kotlinNotice.includes('AiDesignTaskServiceImpl.kt:23') && kotlinNotice.includes('implementationLabel'),
+      'a Kotlin interface method click opens its implementation', kotlinNotice)
+  }
+
+  // Kotlin 本地调用：语言服务没给定义时，同文件里的唯一声明可以安全兜底。
+  {
+    const kotlinPath = 'src/main/kotlin/tech/tiangong/sdp/utils/FileExportUtils.kt'
+    const kotlinLines = [
+      'package tech.tiangong.sdp.utils',
+      '',
+      'class FileExportUtils {',
+      '    fun exportExcelEntity() {',
+      '        writeOutputStream(response, fileName) { os: OutputStream ->',
+      '            workbook.write(os)',
+      '        }',
+      '    }',
+      '    fun writeOutputStream(response: HttpServletResponse, fileName: String, consumer: Consumer<OutputStream>) {',
+      '    }',
+      '}',
+    ]
+    const kotlinLocal = build({ definition: async () => ({ locations: [] }) }, true, {
+      tab: { path: kotlinPath },
+      lines: kotlinLines,
+      greps: [],
+      lsp: async () => ({ locations: [] }),
+    })
+    await kotlinLocal.api.jump('writeOutputStream', { line: 4, character: 12 }, { clientX: 10, clientY: 10 })
+    check(kotlinLocal.opens.at(-1)?.[0] === kotlinPath && kotlinLocal.opens.at(-1)?.[1] === 9,
+      'a Kotlin local call falls back to its unique same-file declaration', JSON.stringify(kotlinLocal.opens))
+  }
+
+  // Kotlin 外部静态调用：LSP 没定义时，交给 Maven sources jar 的兜底。
+  {
+    const askedJar = []
+    const kotlinPath = 'src/main/kotlin/tech/tiangong/sdp/utils/FileExportUtils.kt'
+    const kotlinLines = [
+      'package tech.tiangong.sdp.utils',
+      'import cn.afterturn.easypoi.excel.ExcelExportUtil',
+      '',
+      'class FileExportUtils {',
+      '    fun exportExcelEntity() {',
+      '        val workbook = ExcelExportUtil.exportExcel(exportParams, zClass, dataList)',
+      '    }',
+      '}',
+    ]
+    const kotlinExternal = build({ definition: async () => ({ locations: [] }) }, true, {
+      tab: { path: kotlinPath },
+      lines: kotlinLines,
+      greps: [],
+      openFromJar: async (name) => {
+        askedJar.push(name)
+        return true
+      },
+    })
+    await kotlinExternal.api.jump('exportExcel', {
+      line: 5,
+      character: kotlinLines[5].indexOf('exportExcel'),
+    }, { clientX: 10, clientY: 10 })
+    check(askedJar.length === 1 && askedJar[0] === 'exportExcel',
+      'a Kotlin external static call reaches the jar-source fallback', JSON.stringify(askedJar))
+  }
 
   // A type name must never ask for implementations: on a class the server
   // answers with every subclass, which used to fill a 「声明 (50)」 popup when
@@ -2284,7 +2459,7 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
       'ideAnnotationTypeAt', 'openAnnotationAttribute', 'lines',
       'ideIsMethodDeclaration', 'ideReceiverToken', 'ideDeclaredType', 'ideGrepQuery',
       'ideLspQuery', 'ideTextualImplementations', 'ideIsFieldDeclaration', 'openLspJarLocation', 'ideIsTypeDeclaration', 'ideAbs', 'ideReceiverChain', 'ideLspLicenseMissing',
-      'ideParenIndex', 'ideArityAt', 'idePickDeclaration',
+      'ideParenIndex', 'ideArityAt', 'idePickDeclaration', 'ideIsMethodDeclarationIn',
       `${sourceFunction('ideRegexEscape', '65-lsp.js')}
       ${sourceFunction('ideDeclarationPattern', '65-lsp.js')}
       ${sourceFunction('ideLangOf', '10-core.js')}
@@ -2338,6 +2513,10 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
       (root, path) => `${root}/${path}`,
       receiverChain,
       false,
+      parenIndexOf,
+      arityAt,
+      pickOf,
+      methodDeclarationIn,
     )
     await api.jump('listCandidates', { line: 4, character: 20 }, { clientX: 1, clientY: 2 })
     check(opened.length === 1 && opened[0][0] === url, 'a mapper method jumps to its XML statement', JSON.stringify(opened))
@@ -2747,9 +2926,14 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
   const updateToast = mode.record.registrations.find((entry) => entry.id === 'dsh-ide-window:lsp-update-toast')
   check(updateToast?.name === 'shell.overlay' && updateToast?.component?.name === 'IdeLspUpdateToast',
     'the language-service update toast is mounted at shell level for every page')
-  check(bundle.includes('checkLspUpdateOnEntry()') && bundle.includes("ideLspUpdateQuery('status')")
-    && bundle.includes('value.updateAvailable !== true') && bundle.includes('store.setLspUpdateNotice({ installed, latest })'),
-  'entering the workspace checks the Java language server once and raises the notice only for a new version')
+  check(bundle.includes('checkLspUpdateOnEntry()')
+    && bundle.includes("const IDE_LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']")
+    && bundle.includes('Promise.all(IDE_LSP_UPDATE_PACKAGES.map(async (packageName) =>')
+    && bundle.includes("ideLspUpdateQuery('status', packageName)")
+    && bundle.includes('ideLspUpdateReplyOf(entry.packageName, entry.result)')
+    && bundle.includes('value.updateAvailable !== true')
+    && bundle.includes('store.setLspUpdateNotices(notices)'),
+  'entering the workspace checks the Java, PHP and Kotlin language servers once and raises notices only for new versions')
   check(bundle.includes('const rows = shortcuts?.catalog?.getSnapshot?.()') && bundle.includes("row.id === 'settings.open'")
     && bundle.includes("translate('settingsNav')") && bundle.includes("translate('settingsLspGroup')"),
   'the toast uses the live settings.open binding and opens our language-service tab')
@@ -2763,15 +2947,35 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
     && bundle.includes("tr('lspUpdateToastClose')"),
   'the top-right update toast has its position, copy, and dismiss control')
   const updateToastSource = sourceFunction('IdeLspUpdateToast', '57-lsp-servers.js')
-  check(updateToastSource.includes("ideLspUpdateQuery('update')")
+  check(updateToastSource.includes("ideLspUpdateQuery('update', packageName)")
     && updateToastSource.includes("tr('settingsLspUpdating')")
     && updateToastSource.includes("tr('settingsLspUpdate')")
     && updateToastSource.includes("tr('lspUpdateToastIgnore')")
     && updateToastSource.includes("updateState.busy ? tr('settingsLspUpdating') : tr('settingsLspUpdate')"),
   'the toast has inline Update and Ignore buttons; Update calls the existing update route')
   check((updateToastSource.match(/onClick: dismiss/g) ?? []).length === 2
-    && updateToastSource.includes('store.setLspUpdateNotice(null)'),
+    && updateToastSource.includes('store.dismissLspUpdateNotice()'),
   'Ignore and the close button share the same dismiss handler')
+  check(updateToastSource.includes('ideLspUpdateQuery(\'update\', packageName)')
+    && updateToastSource.includes("tr('lspUpdateToastTitle', { package: packageName })")
+    && updateToastSource.includes("tr('lspUpdateToastUpdatedTitle', { package: packageName })"),
+  'the toast carries the package name through the update request and its title')
+  const lspGroupSource = sourceFunction('IdeLspServersGroup', '57-lsp-servers.js')
+  check(lspGroupSource.includes('IDE_LSP_UPDATE_PACKAGES.forEach((packageName) => { void checkUpdate(packageName) })')
+    && lspGroupSource.includes("updateControlsOf('dsh-lsp-java')")
+    && lspGroupSource.includes('showUpdate ? updateControlsOf(entry.server) : []')
+    && lspGroupSource.includes('detect.results[entry.id]?.found === true')
+    && lspGroupSource.includes("current.loading ? tr('settingsLspChecking') : tr('settingsLspCheck')")
+    && lspGroupSource.includes("current.busy ? tr('settingsLspUpdating') : tr('settingsLspUpdate')"),
+  'Java always and installed PHP/Kotlin rows share the same Check for updates and Update buttons')
+  check(/const installed = detect\.results\[entry\.id\]\?\.found === true[\s\S]*?showUpdate \? null : h\('button', \{\s*key: 'detect'[\s\S]*?installed \? null : h\('button', \{\s*key: 'install'/.test(lspGroupSource),
+    'installed rows hide Install, and rows with Check for updates hide Detect')
+  check(lspGroupSource.includes("onClick: () => openGuide(IDE_JAVA_LSP_ENTRY, 'remove')")
+    && lspGroupSource.includes("const javaInstalled = (javaUpdate.status?.installed ?? '') !== ''")
+    && lspGroupSource.includes('javaInstalled ? h(')
+    && lspGroupSource.includes('guideNodeOf(IDE_JAVA_LSP_ENTRY)')
+    && lspGroupSource.includes('guideNodeOf(entry)'),
+  'the Java row offers Uninstall once installed and shares the copied guide panel')
   check(bundle.includes("'data-dsh-theme': ideIsThemeId(state.theme) ? state.theme : undefined")
     && cssSource.includes('font-family: var(--iw-font-mono')
     && cssSource.includes('font-size: var(--iw-font-size')
@@ -4625,6 +4829,12 @@ function floatTranscriptSource() {
     sourceFunction('ideChainGenericAdapter', '66-callchain.js'),
     sourceFunction('ideChainJavaAdapter', '66-callchain.js'),
     sourceFunction('ideChainJsAdapter', '66-callchain.js'),
+    sourceFunction('ideKotlinDeclarations', '66-callchain.js'),
+    sourceFunction('ideKotlinSameFileCalleeOf', '66-callchain.js'),
+    sourceFunction('ideChainKotlinCallSites', '66-callchain.js'),
+    sourceFunction('ideChainKotlinTrailingLambdaCandidates', '66-callchain.js'),
+    sourceFunction('ideKotlinHasExpressionBody', '66-callchain.js'),
+    sourceFunction('ideChainKotlinAdapter', '66-callchain.js'),
     sourceFunction('ideChainLanguageAdapterOf', '66-callchain.js'),
     sourceFunction('ideChainBodyRange', '66-callchain.js'),
     sourceFunction('ideChainMethodReferenceCandidates', '66-callchain.js'),
@@ -4825,6 +5035,40 @@ function floatTranscriptSource() {
   check(tsInterfaceResult.callees.map((entry) => entry.name).join(',') === 'helperOne',
     'the same implementation fallback works for a TS interface without a semicolon',
     JSON.stringify(tsInterfaceResult.callees))
+
+  {
+    const kotlinTarget = 'src/main/kotlin/demo/FileExportUtils.kt'
+    const kotlinCalleeLines = [
+      'package demo',
+      'class FileExportUtils {',
+      '    fun exportExcelEntity() {',
+      '        writeOutputStream(response, fileName) { os ->',
+      '            os.close()',
+      '        }',
+      '    }',
+      '    fun writeOutputStream(response: Any, fileName: String, consumer: (Any) -> Unit) {',
+      '    }',
+      '}',
+    ]
+    const kotlinCallees = await calleeApi(async () => ({ locations: [] }), { ok: false })({
+      getState: () => ({ rootPath: '/ws' }),
+      readLines: async (path) => path === kotlinTarget ? kotlinCalleeLines : [],
+    }, {
+      name: 'exportExcelEntity',
+      path: kotlinTarget,
+      line: 3,
+      position: { line: 2, character: 8 },
+    })
+    check(kotlinCallees.callees.length === 1
+      && kotlinCallees.callees[0].name === 'writeOutputStream'
+      && kotlinCallees.callees[0].path === kotlinTarget
+      && kotlinCallees.callees[0].line === 8,
+      'a Kotlin call missed by the language server falls back to its unique same-file declaration',
+      JSON.stringify(kotlinCallees.callees))
+    check(kotlinCallees.missed === 1 && kotlinCallees.missedCalls?.[0]?.name === 'close',
+      'a qualified Kotlin call without a definition stays in the unresolved list',
+      JSON.stringify(kotlinCallees.missedCalls))
+  }
 
   const accessorDtoLines = [
     'public class Dto {',
@@ -5738,24 +5982,38 @@ console.log('\nsetup guide: 引导页交给 AI，而不是让用户自己跑脚�
 {
   const lspInstallTemplate = readFileSync(new URL('../docs/guides/lsp-install.md', import.meta.url), 'utf8')
   const lspRemoveTemplate = readFileSync(new URL('../docs/guides/lsp-remove.md', import.meta.url), 'utf8')
+  const lspJavaRemoveTemplate = readFileSync(new URL('../docs/guides/lsp-java-remove.md', import.meta.url), 'utf8')
   const sandbox = new Function(`
     ${grabSource('IDE_LSP_SERVERS', '57-lsp-servers.js')}
+    ${grabSource('IDE_JAVA_LSP_ENTRY', '57-lsp-servers.js')}
     ${grabSource('ideLangOf', '10-core.js')}
     ${grabSource('ideLspServerOfLang', '57-lsp-servers.js')}
     ${grabSource('ideLspNoProvider', '57-lsp-servers.js')}
     ${grabSource('ideLspSetupHint', '57-lsp-servers.js')}
     ${grabSource('ideLspStateOf', '57-lsp-servers.js')}
-    const IDE_GUIDES = { 'lsp-install': ${JSON.stringify(lspInstallTemplate)}, 'lsp-remove': ${JSON.stringify(lspRemoveTemplate)} }
+    const IDE_GUIDES = { 'lsp-install': ${JSON.stringify(lspInstallTemplate)}, 'lsp-remove': ${JSON.stringify(lspRemoveTemplate)}, 'lsp-java-remove': ${JSON.stringify(lspJavaRemoveTemplate)} }
     function ideGuideText(id) { return IDE_GUIDES[id] ?? '' }
     ${grabSource('ideLspGuideField', '57-lsp-servers.js')}
     ${grabSource('ideLspGuide', '57-lsp-servers.js')}
-    return { IDE_LSP_SERVERS, ideLangOf, ideLspServerOfLang, ideLspNoProvider, ideLspSetupHint, ideLspGuide, ideLspStateOf }
+    return { IDE_LSP_SERVERS, IDE_JAVA_LSP_ENTRY, ideLangOf, ideLspServerOfLang, ideLspNoProvider, ideLspSetupHint, ideLspGuide, ideLspStateOf }
   `)()
 
   check(sandbox.IDE_LSP_SERVERS.length === 9, 'the catalog lists the nine circled languages', String(sandbox.IDE_LSP_SERVERS.length))
   check(sandbox.IDE_LSP_SERVERS.every((entry) => entry.langs.every((lang) => sandbox.ideLspServerOfLang(lang) === entry)),
     'every language id maps back to its own entry')
   check(sandbox.ideLspServerOfLang('lua') === undefined, 'a language outside the catalog has no entry')
+  const lspUpdateReplyOf = new Function(`
+    ${grabSource('ideLspUpdateReplyOf', '57-lsp-servers.js')}
+    return ideLspUpdateReplyOf
+  `)()
+  check(lspUpdateReplyOf('dsh-lsp-php', { ok: true, value: { package: 'dsh-lsp-php', installed: '0.0.1' } })?.installed === '0.0.1',
+    'the PHP version reply is accepted for its own package')
+  check(lspUpdateReplyOf('dsh-lsp-kotlin', { ok: true, value: { package: 'dsh-lsp-kotlin', installed: '0.0.7' } })?.installed === '0.0.7',
+    'the Kotlin version reply is accepted for its own package')
+  check(lspUpdateReplyOf('dsh-lsp-php', { ok: true, value: { package: 'dsh-lsp-java', installed: '0.0.6' } }) === null,
+    'an old host answering with the Java package for PHP is ignored')
+  check(lspUpdateReplyOf('dsh-lsp-kotlin', { ok: false, error: 'failed' }) === null,
+    'a failed version reply has no status')
   for (const [path, lang] of Object.entries({
     'a.ts': 'ts', 'a.tsx': 'ts', 'a.js': 'js', 'a.py': 'py', 'a.go': 'go', 'a.c': 'c', 'a.cpp': 'cpp',
     'a.sh': 'sh', 'a.sql': 'sql', 'a.json': 'json', 'a.html': 'html', 'a.css': 'css',
@@ -5807,6 +6065,11 @@ console.log('\nsetup guide: 引导页交给 AI，而不是让用户自己跑脚�
   const kotlinRemove = sandbox.ideLspGuide(kotlin, 'remove', trZh)
   check(kotlinRemove.includes('npm uninstall -g dsh-lsp-kotlin') && !kotlinRemove.includes('{{'),
     'the Kotlin remove guide carries the removal command')
+  const javaRemove = sandbox.ideLspGuide(sandbox.IDE_JAVA_LSP_ENTRY, 'remove', trZh)
+  check(javaRemove.includes('dsh-lsp-java') && javaRemove.includes('config.servers')
+    && javaRemove.includes('npm uninstall --prefix "$HOME/.local/lib/dsh-lsp" dsh-lsp-java')
+    && !javaRemove.includes('{{'),
+  'Java uses its own remove guide with the per-user prefix cleanup')
 
   const noProvider = Object.assign(new Error('failed'), { code: 'LSP_UNAVAILABLE', detail: 'no LSP provider handles "a.py"' })
   check(sandbox.ideLspNoProvider(noProvider) === true, 'a mounted seam without a provider counts as missing')

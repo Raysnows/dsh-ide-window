@@ -2597,12 +2597,24 @@ export function relativize(root, path, platformImpl = platform) {
   return platformImpl.isAbsolutePath(target) ? path : target
 }
 
-/** The language server this plugin installs; the update route never touches another package. */
+/** 默认更新的语言服务（Java）；Java / PHP / Kotlin 都由调用方用 payload.package 指定。 */
 const LSP_PACKAGE = 'dsh-lsp-java'
+/** 更新路由只碰这三个同类 npm 语言服务，其他客户端传入的包名一律拒绝。 */
+const LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
 /** npm may take a while on a cold registry; the route waits this long, no more. */
 const LSP_UPDATE_TIMEOUT_MS = 180000
-/** One update at a time: a second click joins the first instead of racing it. */
-let lspUpdateInFlight = null
+/** 同一个包同一时间只跑一次安装；重复点击加入进行中的那一次，不同包互不阻塞。 */
+const lspUpdateInFlight = new Map()
+
+/** 路由的 package 参数：缺省沿用 Java，只允许白名单里的语言服务包。 */
+export function lspUpdatePackageOf(payload) {
+  const requested = typeof payload?.package === 'string' ? payload.package.trim() : ''
+  const packageName = requested === '' ? LSP_PACKAGE : requested
+  if (!LSP_UPDATE_PACKAGES.includes(packageName)) {
+    throw new RouteError(400, 'unsupported-package', `unsupported language server package "${packageName}"`)
+  }
+  return packageName
+}
 
 /**
  * Compare two semantic versions (`0.0.1` < `0.0.2`, `1.0.0-rc.1` < `1.0.0`).
@@ -2662,17 +2674,17 @@ function packageVersionAt(dir) {
 }
 
 /** Where the server is installed: the guide's per-user prefix, then a global npm install. */
-async function lspInstall() {
+async function lspInstall(packageName = LSP_PACKAGE) {
   const home = homedir()
   for (const root of [join(home, '.local', 'lib', 'dsh-lsp'), join(home, '.npm-global')]) {
-    const dir = join(root, 'node_modules', LSP_PACKAGE)
+    const dir = join(root, 'node_modules', packageName)
     const version = packageVersionAt(dir)
     if (version !== '') return { root, mode: 'prefix', dir, version }
   }
   const global = await runNpmCommand(platform.packageManagerCommand, ['root', '-g'], 8000)
   const globalRoot = global.output.split('\n').map((line) => line.trim()).find((line) => line.endsWith('node_modules')) ?? ''
   if (globalRoot !== '') {
-    const dir = join(globalRoot, LSP_PACKAGE)
+    const dir = join(globalRoot, packageName)
     const version = packageVersionAt(dir)
     if (version !== '') return { root: globalRoot, mode: 'global', dir, version }
   }
@@ -2680,9 +2692,9 @@ async function lspInstall() {
 }
 
 /** The `latest` version on the registry, or '' when the network says nothing. */
-async function lspLatestVersion() {
+async function lspLatestVersion(packageName = LSP_PACKAGE) {
   try {
-    const response = await fetch(`https://registry.npmjs.org/${LSP_PACKAGE}/latest`, {
+    const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
       signal: AbortSignal.timeout(8000),
       headers: { accept: 'application/json' },
     })
@@ -2766,11 +2778,11 @@ function runNpmCommand(command, argv, timeoutMs) {
 }
 
 /** Current installed/latest versions, for the settings row. */
-async function lspUpdateStatus() {
-  const install = await lspInstall()
-  const latest = await lspLatestVersion()
+async function lspUpdateStatus(packageName = LSP_PACKAGE) {
+  const install = await lspInstall(packageName)
+  const latest = await lspLatestVersion(packageName)
   return {
-    package: LSP_PACKAGE,
+    package: packageName,
     installed: install?.version ?? '',
     latest,
     path: install?.dir ?? '',
@@ -2781,18 +2793,19 @@ async function lspUpdateStatus() {
 }
 
 /** Install `@latest` into the place the server already lives. */
-async function lspUpdate() {
-  if (lspUpdateInFlight !== null) return lspUpdateInFlight
-  lspUpdateInFlight = (async () => {
-    const install = await lspInstall()
+async function lspUpdate(packageName = LSP_PACKAGE) {
+  const running = lspUpdateInFlight.get(packageName)
+  if (running !== undefined) return running
+  const pending = (async () => {
+    const install = await lspInstall(packageName)
     if (install === null) {
-      throw new RouteError(404, 'lsp-not-installed', `no installed ${LSP_PACKAGE} found (~/.local/lib/dsh-lsp or the global npm directory)`, '', { package: LSP_PACKAGE })
+      throw new RouteError(404, 'lsp-not-installed', `no installed ${packageName} found (~/.local/lib/dsh-lsp or the global npm directory)`, '', { package: packageName })
     }
     const cache = join(tmpdir(), 'dsh-ide-npm-cache')
     // 用解析出来的具体版本，不用 `@latest`：标签在安装那一刻可能还是旧的，
     // 而且装了没生效时也能通过对版本号看出来。
-    const latest = await lspLatestVersion()
-    const spec = latest === '' ? `${LSP_PACKAGE}@latest` : `${LSP_PACKAGE}@${latest}`
+    const latest = await lspLatestVersion(packageName)
+    const spec = latest === '' ? `${packageName}@latest` : `${packageName}@${latest}`
     const args = install.mode === 'global'
       ? ['install', '-g', spec, '--cache', cache, '--no-audit', '--no-fund']
       : ['install', spec, '--prefix', install.root, '--cache', cache, '--no-audit', '--no-fund']
@@ -2808,25 +2821,27 @@ async function lspUpdate() {
       const detail = String(result.output).trim().slice(-600)
       throw new RouteError(502, 'lsp-update-stale', `still ${to} after the install (expected ${latest})${detail === '' ? '' : `: ${detail}`}`, command, { to, latest })
     }
-    logEvent('info', 'lsp', `updated ${LSP_PACKAGE} ${install.version} → ${to}`, install.root)
+    logEvent('info', 'lsp', `updated ${packageName} ${install.version} → ${to}`, install.root)
     // Parsers are loaded with ESM import caching; invalidate them so the next
     // symbols route loads the newly installed version instead of staying
     // "unavailable" or using the old parser until a full restart.
-    symbolsModulePromises.delete(LSP_PACKAGE)
+    symbolsModulePromises.delete(packageName)
     symbolsCache.clear()
     globalNpmRootPromise = undefined
     return { from: install.version, to, root: install.root, mode: install.mode }
   })()
+  lspUpdateInFlight.set(packageName, pending)
   try {
-    return await lspUpdateInFlight
+    return await pending
   } finally {
-    lspUpdateInFlight = null
+    lspUpdateInFlight.delete(packageName)
   }
 }
 
 /** `status` reports versions; `update` installs `@latest` where the server already lives. */
 export async function lspUpdateCommand(payload) {
-  return payload?.action === 'update' ? lspUpdate() : lspUpdateStatus()
+  const packageName = lspUpdatePackageOf(payload)
+  return payload?.action === 'update' ? lspUpdate(packageName) : lspUpdateStatus(packageName)
 }
 
 /**

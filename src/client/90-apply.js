@@ -1226,18 +1226,26 @@ function apply(ctx) {
     return true
   }
 
-  /** 启动后第一次进入代码工作区时，问一次已安装的 Java 语言服务有没有新版。 */
+  /** 启动后第一次进入代码工作区时，问一次已安装的 Java / PHP / Kotlin 语言服务有没有新版。 */
   function checkLspUpdateOnEntry() {
     if (lspUpdateChecked) return
     lspUpdateChecked = true
-    void ideLspUpdateQuery('status').then((result) => {
-      if (result?.ok !== true) return
-      const value = result.value ?? {}
-      if (value.updateAvailable !== true) return
-      const installed = typeof value.installed === 'string' ? value.installed : ''
-      const latest = typeof value.latest === 'string' ? value.latest : ''
-      if (installed === '' || latest === '') return
-      store.setLspUpdateNotice({ installed, latest })
+    void Promise.all(IDE_LSP_UPDATE_PACKAGES.map(async (packageName) => {
+      const result = await ideLspUpdateQuery('status', packageName)
+      return { packageName, result }
+    })).then((entries) => {
+      const notices = []
+      for (const entry of entries) {
+        // 旧版宿主不认识 package 参数，会把它们都按 Java 回；包名对不上就跳过。
+        const value = ideLspUpdateReplyOf(entry.packageName, entry.result)
+        if (value === null) continue
+        if (value.updateAvailable !== true) continue
+        const installed = typeof value.installed === 'string' ? value.installed : ''
+        const latest = typeof value.latest === 'string' ? value.latest : ''
+        if (installed === '' || latest === '') continue
+        notices.push({ package: entry.packageName, installed, latest })
+      }
+      if (notices.length > 0) store.setLspUpdateNotices(notices)
     }).catch(() => {})
   }
 
