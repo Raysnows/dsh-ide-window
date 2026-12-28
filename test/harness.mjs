@@ -389,6 +389,49 @@ check(typeof fileType?.canOpen === 'function', 'file type can veto an address')
 const store = main.inject().store
 check(typeof store?.rememberSession === 'function', 'panel inject exposes the store')
 check(store.getState().annotate?.['Main.java'] !== true, 'Git annotate starts off')
+
+// ---- workspaceFiles wire compatibility (DSH 0.3 -> 0.4) --------------------
+{
+  const compare = new Function(`${sourceFunction('ideVersionCompare', '10-core.js')}\nreturn ideVersionCompare`)()
+  check(compare('0.4.0-alpha.2', '0.4.0-alpha.2') === 0, 'same DSH versions compare equal')
+  check(compare('0.4.0-rc.1', '0.4.0-alpha.2') > 0, 'a later prerelease compares newer')
+  check(compare('0.4.0', '0.4.0-rc.1') > 0, 'a release is newer than its prereleases')
+  check(compare('0.3.0-rc.4', '0.4.0-alpha.2') < 0, 'DSH 0.3 sorts before 0.4')
+  const argsOf = new Function('IDE_WORKSPACE_FILES_LOCATION_SINCE', [
+    sourceFunction('ideVersionCompare', '10-core.js'),
+    sourceFunction('ideWorkspaceFilesUseLocation', '10-core.js'),
+    sourceFunction('ideWorkspaceFileArgs', '10-core.js'),
+    'return ideWorkspaceFileArgs',
+  ].join('\n'))('0.4.0-alpha.2')
+  const signal = { cancelled: false }
+  const request = { query: 'main' }
+  const range = { offset: 1 }
+  const nextList = argsOf('list', 's1', '/work/app/src', [signal], '0.4.0-rc.1')
+  check(nextList[1]?.path === '/work/app/src' && nextList[2] === signal, 'DSH 0.4 list carries a WorkspaceLocation', JSON.stringify(nextList))
+  const nextRead = argsOf('read', 's1', '/work/app/src/A.java', [range, signal], '0.4.0-rc.1')
+  check(nextRead[1]?.path === '/work/app/src/A.java' && nextRead[2] === range && nextRead[3] === signal,
+    'DSH 0.4 read carries a WorkspaceLocation before the range')
+  const nextSearch = argsOf('search', 's1', '/work/app', [request, signal], '0.4.0-rc.1')
+  check(nextSearch[1]?.path === '/work/app' && nextSearch[2] === request && nextSearch[3] === signal,
+    'DSH 0.4 search carries a WorkspaceLocation before the request')
+  const nextChanges = argsOf('changes', 's1', '/work/app/src', [signal], '0.4.0-rc.1')
+  check(nextChanges[1]?.path === '/work/app/src' && nextChanges[2] === signal,
+    'DSH 0.4 changes carries a WorkspaceLocation')
+  const oldList = argsOf('list', 's1', '/work/app/src', [signal], '0.3.0-rc.4')
+  check(oldList[1] === '/work/app/src' && oldList[2] === signal, 'DSH 0.3 list still gets a path string')
+  const oldSearch = argsOf('search', 's1', '/work/app', [request, signal], '0.3.0-rc.4')
+  check(oldSearch.length === 3 && oldSearch[1] === request && oldSearch[2] === signal,
+    'DSH 0.3 search keeps its old three-argument shape', JSON.stringify(oldSearch))
+  const alpha1 = argsOf('list', 's1', '/work/app/src', [], '0.4.0-alpha.1')
+  const alpha2 = argsOf('list', 's1', '/work/app/src', [], '0.4.0-alpha.2')
+  check(typeof alpha1[1] === 'string' && alpha2[1]?.path === '/work/app/src',
+    'the WorkspaceLocation floor is exactly 0.4.0-alpha.2')
+  check(argsOf('list', 's1', '/work/app/src', [], '')[1] === '/work/app/src',
+    'an unknown running version keeps the legacy shape')
+  check(Array.isArray(moduleExports.inject) && moduleExports.inject.includes('remote.agentPresets'),
+    'the remote agentPresets namespace is declared as an inject key')
+}
+
 store.toggleAnnotate('Main.java')
 check(store.getState().annotate?.['Main.java'] === true, 'Git annotate turns on')
 store.toggleAnnotate('Main.java')
@@ -2584,6 +2627,13 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
   check(hit(firstPress.next, { key: 'Control' }, { key: 'Shift' }, 400).hit === false, 'a different key does not fire it')
   check(hit(firstPress.next, { key: 'Shift', repeat: true }, { key: 'Shift' }, 400).hit === false, 'auto-repeat does not fire it')
   check(hit(firstPress.next, { key: 'Shift' }, { key: 'Control' }, 400).hit === false, 'a rebound key no longer fires the old one')
+  const shiftThenSpace = hit({ key: '', at: 0 }, { key: 'Shift' }, { key: 'Shift' }, 400)
+  const afterSpace = hit(shiftThenSpace.next, { key: ' ' }, { key: 'Shift' }, 400)
+  check(hit(afterSpace.next, { key: 'Shift' }, { key: 'Shift' }, 400).hit === false,
+    'Shift+Space does not arm the double-Shift sequence')
+  const panelText = readFileSync(new URL('../src/client/40-panel.js', import.meta.url), 'utf8')
+  check(!panelText.includes('DOUBLE_SHIFT_MS') && !panelText.includes("addEventListener('keyup'"),
+    'only the global dispatcher owns the double-press sequence')
 
   const sequenceLabel = new Function(`${grabSource('ideSequenceLabel', '05-shortcut-registry.js')}\nreturn ideSequenceLabel`)()
   check(sequenceLabel({ key: 'Shift' }) === '双击 Shift', 'a sequence is labelled 双击 <key>', sequenceLabel({ key: 'Shift' }))

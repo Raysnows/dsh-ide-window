@@ -531,26 +531,6 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   // 所有弹层共用一套拖动：手柄在标题栏上，面板挂载时装一次、卸载时摘掉。
   useEffect(() => ideAttachDialogDrag(), [])
 
-  // The editor gesture: two Shift presses in quick succession open Search Everywhere.
-  // The key and the window come from the shortcut registry, not from here.
-  const sequence = IDE_SHORTCUTS.find((entry) => entry.action === 'palette')?.sequence
-    ?? { key: 'Shift', repeat: 2, windowMs: 400 }
-  useEffect(() => {
-    const DOUBLE_SHIFT_MS = sequence.windowMs
-    let lastShift = 0
-    const onKey = (event) => {
-      if (event.key !== sequence.key || event.repeat === true) return
-      const now = Date.now()
-      if (lastShift !== 0 && now - lastShift <= DOUBLE_SHIFT_MS) {
-        lastShift = 0
-        store.setPaletteOpen(true)
-        return
-      }
-      lastShift = now
-    }
-    globalThis.addEventListener('keyup', onKey)
-    return () => globalThis.removeEventListener('keyup', onKey)
-  }, [store])
   // Escape closes whichever context menu is open. The menus are not focusable
   // (they are dismissed by a backdrop press), so the key has to be caught at the
   // window: pressing Escape with a menu open used to do nothing at all.

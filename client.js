@@ -8544,14 +8544,15 @@ function ideLogSnapshot() {
  * card), so a click in the tree is the same selection the editor renders.
  *
  * File access goes through the shipped `workspaceFiles` Remote namespace — the
- * same one the built-in Files page uses — so this plugin adds no Host half:
+ * same one the built-in Files page uses — so this plugin adds no Host half.
  *
- *  - `list(sessionId, workspacePath, signal)`  speaks workspace-relative paths;
- *  - `read(sessionId, absolutePath, range, signal)` and
- *    `changes(sessionId, absolutePath, lifetime)` speak absolute paths.
- *
- * That is why the store keeps both the workspace root (absolute) and the
- * workspace-relative tree paths side by side.
+ * DSH 0.4.0-alpha.2 changed every workspaceFiles RPC to take a
+ * `WorkspaceLocation { path }` object as its second argument. Before that the
+ * same position was the path string (and search had no path at all). The
+ * internal call sites still carry one canonical absolute path and
+ * `ideWorkspaceFileArgs` builds the old or new wire shape from the running
+ * DSH version. That is why the store keeps both the workspace root (absolute)
+ * and the workspace-relative tree paths side by side.
  */
 
 /** Locale namespace, shared with `locale/*.json`. */
@@ -9433,6 +9434,71 @@ function ideMarkStatics(lines, runsByLine) {
   return out
 }
 
+/** DSH 0.4.0-alpha.2 moved every workspaceFiles RPC to a WorkspaceLocation. */
+const IDE_WORKSPACE_FILES_LOCATION_SINCE = '0.4.0-alpha.2'
+
+/**
+ * Compare two DSH versions, prerelease identifiers included.
+ *
+ * Returns a negative number, zero, or a positive number; an unparseable value
+ * sorts below a valid one. Build metadata is ignored.
+ */
+function ideVersionCompare(left, right) {
+  const parse = (value) => {
+    const text = String(value ?? '').trim().replace(/^v/, '').split('+')[0]
+    const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-(.+))?$/.exec(text)
+    if (match === null) return null
+    return {
+      core: [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)],
+      pre: match[4] === undefined ? [] : match[4].split('.'),
+    }
+  }
+  const a = parse(left)
+  const b = parse(right)
+  if (a === null || b === null) return a === null ? (b === null ? 0 : -1) : 1
+  for (let index = 0; index < 3; index += 1) {
+    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1
+  }
+  if (a.pre.length === 0 || b.pre.length === 0) {
+    if (a.pre.length === b.pre.length) return 0
+    return a.pre.length === 0 ? 1 : -1
+  }
+  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index += 1) {
+    const x = a.pre[index]
+    const y = b.pre[index]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    if (x === y) continue
+    const xNumeric = /^\d+$/.test(x)
+    const yNumeric = /^\d+$/.test(y)
+    if (xNumeric && yNumeric) return Number(x) < Number(y) ? -1 : 1
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1
+    return x < y ? -1 : 1
+  }
+  return 0
+}
+
+/**
+ * Build the wire arguments for one `workspaceFiles` RPC.
+ *
+ * Every call site passes the canonical absolute path. DSH 0.3 used it as the
+ * second argument (search had no path parameter then); DSH 0.4.0-alpha.2 and
+ * newer take `{ path }` and carry `hostId` only for a remote host, which this
+ * local-workspace plugin does not use. A missing/unparseable boot version
+ * keeps the old shape so older hosts remain supported.
+ */
+function ideWorkspaceFileArgs(method, sessionId, absolutePath, rest, version) {
+  if (ideWorkspaceFilesUseLocation(version)) return [sessionId, { path: absolutePath }, ...(rest ?? [])]
+  if (method === 'search') return [sessionId, ...(rest ?? [])]
+  return [sessionId, absolutePath, ...(rest ?? [])]
+}
+
+/** Whether this DSH build requires the WorkspaceLocation wrapper. */
+function ideWorkspaceFilesUseLocation(version) {
+  const release = version === undefined ? globalThis.__DSH_BOOT__?.release?.version : version
+  return ideVersionCompare(release, IDE_WORKSPACE_FILES_LOCATION_SINCE) >= 0
+}
+
 /**
  * Call one `workspaceFiles` method and unwrap its `RemoteResult` envelope.
  *
@@ -9485,7 +9551,7 @@ function ideWatch(remote, face, sessionId, absolutePath, onFrame, onError) {
   try {
     stream = supervisor.call(remote, {
       name: `workspace ${absolutePath}`,
-      open: (lifetime) => face.changes(sessionId, absolutePath, lifetime),
+      open: (lifetime) => face.changes(...ideWorkspaceFileArgs('changes', sessionId, absolutePath, [lifetime])),
       ended: () => new Error(`watch ended: ${absolutePath}`),
     })
   } catch (error) {
@@ -10007,7 +10073,7 @@ function ideCreateStore(refs) {
     // `list` accepts an absolute path, and the Host refuses an empty one
     // (`gateway/bad-request: path is required`), so the root is addressed by
     // its absolute form. The response's own `path` is workspace-relative.
-    const result = await ideCall(face, 'list', [sessionId, ideAbs(state.rootPath, path), new AbortController().signal])
+    const result = await ideCall(face, 'list', ideWorkspaceFileArgs('list', sessionId, ideAbs(state.rootPath, path), [new AbortController().signal]))
     if (disposed || epoch !== readEpoch || dirRequests.get(path) !== requestId) return
     if (!result.ok) {
       putDir(path, { status: 'error', entries: [], error: result.error })
@@ -10136,7 +10202,7 @@ function ideCreateStore(refs) {
     for (let page = 0; page < 64; page += 1) {
       // No `limit`: the Host fills in its configured maximum, and a larger one
       // would be refused as `gateway/bad-request: limit must be at most …`.
-      const result = await ideCall(face, 'read', [sessionId, absolutePath, { offset }, new AbortController().signal])
+      const result = await ideCall(face, 'read', ideWorkspaceFileArgs('read', sessionId, absolutePath, [{ offset }, new AbortController().signal]))
       if (disposed || epoch !== readEpoch || tabRequests.get(tab.path) !== requestId) return
       if (!result.ok) {
         putTab(tab.path, { status: 'error', error: result.error })
@@ -10696,7 +10762,7 @@ function ideCreateStore(refs) {
     const lines = []
     let offset = 1
     for (let page = 0; page < 64; page += 1) {
-      const result = await ideCall(face, 'read', [sessionId, absolutePath, { offset }, new AbortController().signal])
+      const result = await ideCall(face, 'read', ideWorkspaceFileArgs('read', sessionId, absolutePath, [{ offset }, new AbortController().signal]))
       if (!result.ok) return lines
       const value = result.value
       if (value.lines <= 0) return lines
@@ -11128,12 +11194,16 @@ function ideCreateStore(refs) {
     if (face === undefined || sessionId === null || sessionId === undefined) {
       return { ok: false, error: 'workspace-files-unavailable' }
     }
-    const result = await ideCall(face, 'search', [sessionId, {
+    // 0.3 的 search 不需要 location，root 尚未解析时旧版仍可发请求；0.4 必须先有绝对路径。
+    if (ideWorkspaceFilesUseLocation() && (typeof state.rootPath !== 'string' || state.rootPath === '')) {
+      return { ok: false, error: 'no-workspace-root' }
+    }
+    const result = await ideCall(face, 'search', ideWorkspaceFileArgs('search', sessionId, state.rootPath, [{
       query,
       excludedPaths: [],
       includeHidden: false,
       respectGitignore: true,
-    }, signal ?? new AbortController().signal])
+    }, signal ?? new AbortController().signal]))
     if (!result.ok) return { ok: false, error: result.error }
     const matches = (result.value.matches ?? []).filter((entry) => entry.type === 'file')
     return { ok: true, matches, truncated: result.value.truncated === true }
@@ -11322,7 +11392,7 @@ function ideCreateStore(refs) {
     listPath: (sessionId, root, relativePath) => {
       const face = files()
       if (face === undefined) return Promise.resolve({ ok: false, error: 'workspace-files-unavailable' })
-      return ideCall(face, 'list', [sessionId, ideAbs(root, relativePath), new AbortController().signal])
+      return ideCall(face, 'list', ideWorkspaceFileArgs('list', sessionId, ideAbs(root, relativePath), [new AbortController().signal]))
     },
     /** Read one workspace file as text, following pages; `{ ok, value: text }`. */
     readText: async (sessionId, root, relativePath) => {
@@ -11332,7 +11402,7 @@ function ideCreateStore(refs) {
       let text = ''
       let offset = 1
       for (let page = 0; page < 4; page += 1) {
-        const result = await ideCall(face, 'read', [sessionId, absolutePath, { offset }, new AbortController().signal])
+        const result = await ideCall(face, 'read', ideWorkspaceFileArgs('read', sessionId, absolutePath, [{ offset }, new AbortController().signal]))
         if (!result.ok) return result
         const value = result.value
         if (value.lines > 0) text = text === '' ? value.text : `${text}\n${value.text}`
@@ -15948,26 +16018,6 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   // 所有弹层共用一套拖动：手柄在标题栏上，面板挂载时装一次、卸载时摘掉。
   useEffect(() => ideAttachDialogDrag(), [])
 
-  // The editor gesture: two Shift presses in quick succession open Search Everywhere.
-  // The key and the window come from the shortcut registry, not from here.
-  const sequence = IDE_SHORTCUTS.find((entry) => entry.action === 'palette')?.sequence
-    ?? { key: 'Shift', repeat: 2, windowMs: 400 }
-  useEffect(() => {
-    const DOUBLE_SHIFT_MS = sequence.windowMs
-    let lastShift = 0
-    const onKey = (event) => {
-      if (event.key !== sequence.key || event.repeat === true) return
-      const now = Date.now()
-      if (lastShift !== 0 && now - lastShift <= DOUBLE_SHIFT_MS) {
-        lastShift = 0
-        store.setPaletteOpen(true)
-        return
-      }
-      lastShift = now
-    }
-    globalThis.addEventListener('keyup', onKey)
-    return () => globalThis.removeEventListener('keyup', onKey)
-  }, [store])
   // Escape closes whichever context menu is open. The menus are not focusable
   // (they are dismissed by a backdrop press), so the key has to be caught at the
   // window: pressing Escape with a menu open used to do nothing at all.
@@ -34175,7 +34225,14 @@ function apply(ctx) {
       },
       workspaceList: async (sessionId, path) => {
         try {
-          const result = await ctx.remote.workspaceFiles.list(sessionId, path)
+          const sessionsState = ctx.get('sessions')?.list?.getSnapshot?.()
+          const workspacesState = ctx.get('workspaces')?.list?.getSnapshot?.()
+          const fromSession = ideResolveTarget(sessionId, sessionsState, workspacesState).root
+          const root = fromSession !== '' ? fromSession : store.getState().rootPath
+          const relative = typeof path === 'string' && path !== '.' ? path : ''
+          const absolute = ideAbs(root, relative)
+          if (absolute === '') return { error: 'no-workspace-root' }
+          const result = await ctx.remote.workspaceFiles.list(...ideWorkspaceFileArgs('list', sessionId, absolute, []))
           if (result?.ok === false) return { error: result.error?.message ?? result.error?.code ?? 'failed' }
           const entries = result?.value?.entries
           return { value: Array.isArray(entries) ? entries : [] }
@@ -34379,6 +34436,6 @@ function apply(ctx) {
     // 'shortcuts' is read directly at apply time (the plugin contributes two
     // rebindable commands), and the client runtime refuses any service that is
     // not declared here: cannot get property "shortcuts" without inject.
-    return { inject: ['slots', 'locale', 'shortcuts', 'sessions', 'remote', 'remote.commands', 'remote.workspaceFiles', 'remote.skills'], apply }
+    return { inject: ['slots', 'locale', 'shortcuts', 'sessions', 'remote', 'remote.commands', 'remote.workspaceFiles', 'remote.skills', 'remote.agentPresets'], apply }
   },
 })

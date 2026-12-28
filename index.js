@@ -3740,25 +3740,70 @@ export function assertWorkspacePath(root, rel) {
  * authoritative for the workspace, and the mode falls back to the safest one.
  */
 /**
- * The workspace that owns one Session, as the registry records it.
+ * Every directory the workspace that owns one Session may address.
  *
  * A Session's `cwd` is its sandbox boundary, not the workspace the panel shows:
  * a Session started in a subdirectory (or moved with the working-directory
  * tool) has a `cwd` below the workspace root, and a Session that is still cold
- * has no live `cwd` at all. The registry's path is what the sidebar calls the
- * workspace, so it is one of the roots a request may name.
+ * has no live `cwd` at all. The registry owns the workspace's directories:
+ *
+ * - through DSH 0.3 a Workspace record carries one `path`;
+ * - from DSH 0.4 it carries a `defaultEnvironmentId` instead, and the
+ *   environment's `resources` are its ordered directories (the first is the
+ *   main directory whose view is still exposed as `WorkspaceView.path`).
+ *
+ * Return every resource so the sidebar's main directory and an additional
+ * workspace folder are both accepted by the request scope check.
  */
-export function workspaceRootOf(ctx, sessionId) {
+export function workspaceRootsOf(ctx, sessionId) {
+  let registry
   let list
   try {
-    list = ctx.get('workspaceRegistry')?.list?.()
+    registry = ctx.get('workspaceRegistry')
+    list = registry?.list?.()
   } catch (error) {
     void error
-    return undefined
+    return []
   }
-  if (!Array.isArray(list)) return undefined
+  if (!Array.isArray(list)) return []
   const hit = list.find((workspace) => Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId))
-  return typeof hit?.path === 'string' && hit.path.trim() !== '' ? hit.path : undefined
+  if (hit === undefined || hit === null) return []
+  const roots = []
+  const add = (candidate) => {
+    if (typeof candidate !== 'string' || candidate.trim() === '') return
+    if (!roots.some((known) => sameWorkspaceRoot(known, candidate))) roots.push(candidate)
+  }
+  add(hit.path)
+  const environments = registry?.environments
+  if (typeof hit.defaultEnvironmentId === 'string' && hit.defaultEnvironmentId !== '') {
+    try {
+      add(environments?.mainDirectory?.(hit.defaultEnvironmentId))
+    } catch (error) {
+      void error
+    }
+    try {
+      const resources = environments?.get?.(hit.defaultEnvironmentId)?.resources
+      if (Array.isArray(resources)) {
+        for (const resource of resources) {
+          if (resource?.kind === 'dir') add(resource.path)
+        }
+      }
+    } catch (error) {
+      void error
+    }
+  }
+  return roots
+}
+
+/**
+ * The primary workspace directory that owns one Session.
+ *
+ * Kept as the string-shaped helper for callers that only need the sidebar's
+ * primary directory; `workspaceRootsOf` lists every folder of a DSH 0.4
+ * environment.
+ */
+export function workspaceRootOf(ctx, sessionId) {
+  return workspaceRootsOf(ctx, sessionId)[0]
 }
 
 /**
@@ -3855,7 +3900,7 @@ export async function sessionScopeOf(ctx, sessionId, options = {}) {
   // 宿主没有这个 Session 对象时，权限和 cwd 仍可从冷读的 permissions 投影拿到。
   const cold = session === undefined && options?.permission !== false ? await coldSessionScopeOf(ctx, id) : undefined
   // 根的来源按可信度排：沙箱策略 > 会话 cwd > 冷读的会话 cwd > workspace 记录；去重后一起比对。
-  const candidates = [policy?.workspaceRoot, cwd, cold?.cwd, workspaceRootOf(ctx, id)]
+  const candidates = [policy?.workspaceRoot, cwd, cold?.cwd, ...workspaceRootsOf(ctx, id)]
   const roots = []
   for (const candidate of candidates) {
     if (typeof candidate !== 'string' || candidate.trim() === '') continue

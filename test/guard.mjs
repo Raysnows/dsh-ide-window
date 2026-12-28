@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessRefusal, assertWorkspacePath, insideRoot, sameWorkspaceRoot, scopeRefusal, sessionScopeOf, routeChangesWorkspace } from '../index.js'
+import { accessRefusal, assertWorkspacePath, insideRoot, sameWorkspaceRoot, scopeRefusal, sessionScopeOf, routeChangesWorkspace, workspaceRootOf, workspaceRootsOf } from '../index.js'
 
 const checks = []
 const check = (ok, label, detail) => checks.push({ ok, label, detail })
@@ -68,6 +68,37 @@ const subdirScope = await sessionScopeOf(subdirCtx, 'session-1')
 check(subdirScope?.roots?.length === 2, '会话 cwd 与工作区根都算合法根', JSON.stringify(subdirScope?.roots))
 check(await scopeRefusal(subdirCtx, { sessionId: 'session-1', workspaceRoot: '/work/app' }, '/dsh-ide/status') === undefined, '面板的工作区根被接受（不只认 cwd）', 'workspace root')
 check(await scopeRefusal(subdirCtx, { sessionId: 'session-1', workspaceRoot: '/work/app/packages/api' }, '/dsh-ide/status') === undefined, '会话自己的 cwd 也被接受', 'cwd')
+
+// DSH 0.4 的 Workspace 记录不再有 path，而是通过 defaultEnvironmentId 指向一条
+// 环境记录；环境的 resources 才是工作区目录（可能不止一个）。
+const env4 = {
+  id: 'env-1',
+  resources: [{ kind: 'dir', path: '/work/app' }, { kind: 'dir', path: '/work/shared' }],
+}
+const registry4 = {
+  list: () => [{ defaultEnvironmentId: 'env-1', sessionIds: ['session-1'] }],
+  environments: {
+    get: (id) => (id === 'env-1' ? env4 : undefined),
+    mainDirectory: (id) => {
+      if (id !== 'env-1') throw new Error('unknown environment')
+      return env4.resources[0].path
+    },
+  },
+}
+check(JSON.stringify(workspaceRootsOf(fakeCtx({ workspaceRegistry: registry4 }), 'session-1')) === JSON.stringify(['/work/app', '/work/shared']),
+  'DSH 0.4 的环境目录都能解析为工作区根', JSON.stringify(workspaceRootsOf(fakeCtx({ workspaceRegistry: registry4 }), 'session-1')))
+check(workspaceRootOf(fakeCtx({ workspaceRegistry: registry4 }), 'session-1') === '/work/app',
+  '旧的主目录入口仍取环境的主目录', String(workspaceRootOf(fakeCtx({ workspaceRegistry: registry4 }), 'session-1')))
+const env4Ctx = fakeCtx({
+  connection: { requestRejection: () => undefined },
+  sessions: { get: () => undefined },
+  workspaceRegistry: registry4,
+})
+const env4Scope = await sessionScopeOf(env4Ctx, 'session-1')
+check(env4Scope?.roots?.includes('/work/app') === true && env4Scope?.roots?.includes('/work/shared') === true,
+  'DSH 0.4 的环境目录进入请求作用域', JSON.stringify(env4Scope?.roots))
+check(await scopeRefusal(env4Ctx, { sessionId: 'session-1', workspaceRoot: '/work/shared' }, '/dsh-ide/status') === undefined,
+  'DSH 0.4 的附加工作区目录也被放行', 'workspace root')
 
 const coldCtx = fakeCtx({
   connection: { requestRejection: () => undefined },

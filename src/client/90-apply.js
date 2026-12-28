@@ -1737,7 +1737,14 @@ function apply(ctx) {
       },
       workspaceList: async (sessionId, path) => {
         try {
-          const result = await ctx.remote.workspaceFiles.list(sessionId, path)
+          const sessionsState = ctx.get('sessions')?.list?.getSnapshot?.()
+          const workspacesState = ctx.get('workspaces')?.list?.getSnapshot?.()
+          const fromSession = ideResolveTarget(sessionId, sessionsState, workspacesState).root
+          const root = fromSession !== '' ? fromSession : store.getState().rootPath
+          const relative = typeof path === 'string' && path !== '.' ? path : ''
+          const absolute = ideAbs(root, relative)
+          if (absolute === '') return { error: 'no-workspace-root' }
+          const result = await ctx.remote.workspaceFiles.list(...ideWorkspaceFileArgs('list', sessionId, absolute, []))
           if (result?.ok === false) return { error: result.error?.message ?? result.error?.code ?? 'failed' }
           const entries = result?.value?.entries
           return { value: Array.isArray(entries) ? entries : [] }
