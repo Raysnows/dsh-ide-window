@@ -3930,6 +3930,9 @@ html.iw-select-code .iw-code .iw-vision {
   font-size: 12px;
 }
 .iw-setup-status.failed { color: #d9822b; }
+.iw-setup-status.success { color: #2fa79a; }
+.iw-setup-pipeline { margin-bottom: 12px; }
+.iw-setup-pipeline .iw-setup-status.failed { white-space: pre-wrap; word-break: break-word; }
 .iw-setup-linkish {
   margin-top: 6px;
   padding: 0;
@@ -3961,7 +3964,33 @@ html.iw-select-code .iw-code .iw-vision {
 .iw-setup-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+/* 管道包一键更新：放在弹窗右下角，用 DSH 主按钮的实心色和前景色。 */
+.iw-btn.iw-setup-cta {
+  min-width: 132px;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #5b9dff));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.iw-btn.iw-setup-cta:hover {
+  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, #5b9dff));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+}
+.iw-btn.iw-setup-cta:active {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #5b9dff));
+}
+.iw-btn.iw-setup-cta:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 /* 使用反馈：两个入口都指向 GitHub Issue Forms，卡片本身只负责分流和说明。 */
 .iw-feedback { width: min(560px, calc(100% - 48px)); }

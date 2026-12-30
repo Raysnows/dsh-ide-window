@@ -5960,6 +5960,74 @@ console.log('\nsetup guide: 引导页交给 AI，而不是让用户自己跑脚�
   }
 }
 
+console.log('\nLSP 管道包：版本不一致时一键更新')
+{
+  const updatableOf = new Function(`${sourceFunction('ideLspPipelineUpdatable', '68-grep.js')}\nreturn ideLspPipelineUpdatable`)()
+  const base = {
+    mounted: false,
+    dsh: '0.4.1-alpha.1',
+    profile: '/Users/x/.dsh/profiles/desktop',
+    stale: true,
+    packages: [
+      { name: '@deepseek-ai/dsh-lsp', version: '0.4.0-rc.1' },
+      { name: '@deepseek-ai/dsh-lsp-stdio', version: '0.4.0-rc.1' },
+      { name: '@deepseek-ai/dsh-tool-lsp', version: '' },
+    ],
+  }
+  check(updatableOf(base) === true, '已装管道包且版本不一致时可以一键更新')
+  check(updatableOf({ ...base, stale: false }) === false, '版本已对齐时不再显示一键更新')
+  check(updatableOf({ ...base, packages: base.packages.map((entry) => ({ ...entry, version: '' })) }) === false,
+    '一个管道包都没装时仍走安装引导')
+  check(updatableOf({ ...base, dsh: '' }) === false && updatableOf({ ...base, profile: '' }) === false,
+    '检测不到 DSH 版本或 profile 时不提供一键更新')
+  check(updatableOf(null) === false, '没有检测结果时不提供一键更新')
+
+  const errorTextOf = new Function(`${sourceFunction('ideLspPipelineUpdateErrorText', '68-grep.js')}\nreturn ideLspPipelineUpdateErrorText`)()
+  const seen = []
+  const trOf = (key, args) => {
+    seen.push([key, args])
+    return args && args.version ? `${key}:${args.version}` : key
+  }
+  check(errorTextOf({ code: 'lsp-pipeline-update-stale', details: { expected: '0.4.1-alpha.1' } }, trOf) === 'setupPipelineErrorStale:0.4.1-alpha.1',
+    '更新后仍不一致的失败码按当前语言翻译并带上目标版本', JSON.stringify(seen.at(-1)))
+  check(errorTextOf({ code: 'lsp-pipeline-update-failed', error: 'ERR_PNPM_FETCH_404' }, trOf).startsWith('setupPipelineErrorFailedDetail')
+    && JSON.stringify(seen.at(-1)?.at(1)).includes('ERR_PNPM_FETCH_404'),
+  'pnpm 的真实诊断会留在失败文案里', JSON.stringify(seen.at(-1)))
+  check(errorTextOf({ code: 'network' }, trOf) === 'setupPipelineErrorNetwork', '网络错误有兜底文案')
+
+  const dialogSource = sourceFunction('IdeSetupDialog', '40-panel.js')
+  check(dialogSource.includes('ideLspPipelineUpdateQuery()') && dialogSource.includes('setPipelineNow'),
+    '一键更新按钮调用宿主更新并刷新显示版本')
+  check(dialogSource.includes('setupPipelineUpdate') && dialogSource.includes('setupPipelineUpdating'),
+    '弹窗有一键更新与更新中的文案')
+  check(dialogSource.includes('ideLspPipelineUpdatable(pipelineNow)'), '弹窗按版本比对结果决定是否展示一键更新')
+  check(dialogSource.indexOf("key: 'pipeline-update'") > dialogSource.indexOf("key: 'close'"),
+    '一键更新按钮排在底部操作区最右侧，不藏在说明文字下面')
+  const cssText = readFileSync(new URL('../src/client/00-css.js', import.meta.url), 'utf8')
+  check(cssText.includes('.iw-btn.iw-setup-cta') && cssText.includes('--dsw-alias-button-primary-fill')
+    && cssText.includes('--dsw-alias-label-primary-foreground'),
+  '一键更新用 DSH 主按钮的实心样式，看起来是一个明确的主操作')
+  check(dialogSource.includes('const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)'),
+    '管道包过期时默认收起安装引导，只在用户主动展开时显示')
+  const alignedOf = new Function(`${sourceFunction('ideLspPipelineAligned', '68-grep.js')}\nreturn ideLspPipelineAligned`)()
+  check(alignedOf({ ...base, stale: false, packages: base.packages.map((entry) => ({ ...entry, version: entry.version === '' ? '' : '0.4.1-alpha.1' })) }) === true,
+    '必需的管道包已对齐、可选包未装时视为已对齐')
+  check(alignedOf({ ...base, stale: false, packages: base.packages.map((entry, index) => ({ ...entry, version: index === 1 ? '' : '0.4.1-alpha.1' })) }) === false,
+    '少一个必需管道包时不视为已对齐，仍然给安装引导')
+  check(alignedOf({ ...base, stale: false }) === false, '版本仍不一致时不视为已对齐')
+
+  const zhUpdate = JSON.parse(readFileSync(new URL('../locale/zh.json', import.meta.url), 'utf8'))
+  const enUpdate = JSON.parse(readFileSync(new URL('../locale/en.json', import.meta.url), 'utf8'))
+  for (const key of ['setupBodyPipeline', 'setupPipelineUpdate', 'setupPipelineUpdating', 'setupPipelineUpdated', 'setupPipelineGuideShow',
+    'setupPipelineGuideHide', 'setupPipelineErrorLayout', 'setupPipelineErrorNoPackages', 'setupPipelineErrorStale',
+    'setupPipelineErrorStaleGeneric', 'setupPipelineErrorFailed', 'setupPipelineErrorFailedDetail', 'setupPipelineErrorNetwork']) {
+    check(typeof zhUpdate[key] === 'string' && zhUpdate[key] !== '' && typeof enUpdate[key] === 'string' && enUpdate[key] !== '',
+      `locale key ${key} exists in both`)
+  }
+  check(!zhUpdate.setupDetectedStale.includes('按下面的引导') && !/guide below/i.test(enUpdate.setupDetectedStale),
+    '过期的提示不再要求用户去看安装引导')
+}
+
 // ---- markdown 里的 mermaid 图 ----
 {
   const kinds = grabSource('IDE_MERMAID_KINDS', '74-float.js')

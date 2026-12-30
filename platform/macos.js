@@ -26,4 +26,5 @@ export const macPlatform = {
   ],
   needsShell: () => false,
   packageManagerCommand: 'npm',
+  pnpmCommand: 'pnpm',
 }

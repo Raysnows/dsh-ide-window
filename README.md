@@ -7,7 +7,7 @@ DeepSeek Harness（DSH）的**代码工作区**插件：把中央区域切成「
 ![⌘+单击方法名，弹出引用与耗时](assets/features/references.jpg)
 
 - 目标 DSH：**0.2.2-rc.3 及以上**（桌面版或 Web 版都可以）
-- LSP 管道包版本**跟随当前 DSH**（安装引导会读取当前版本，不写死），DSH 升级后把导航引导重跑一次即可
+- LSP 管道包版本**跟随当前 DSH**（安装引导会读取当前版本，不写死）；如果已经装过、只是 DSH 升级后版本没对齐，弹窗会直接给「一键更新管道包」按钮，不用重新复制安装引导
 - 仓库：<https://github.com/simons-jiang/dsh-ide-window>
 - 包名：`dsh-ide-window`（已发布到 npm）
 
@@ -239,6 +239,10 @@ Java 导航现在由 [`dsh-lsp-java`](https://www.npmjs.com/package/dsh-lsp-java
 Kotlin 走同级仓库的 [`dsh-lsp-kotlin`](https://github.com/simons-jiang/dsh-lsp-kotlin)（和 `dsh-lsp-java` 同构的只读服务器）：tree-sitter-kotlin 建索引，只做定义 / 引用 / 实现 / 悬停，外加文件大纲。设置 →「代码工作区」→「语言服务」里的 Kotlin 一行点「安装」给出 `npm install -g dsh-lsp-kotlin` 的引导，配置片段是 `<node>` + `<prefix>/dsh-lsp-kotlin/bin/dsh-lsp-kotlin.mjs --stdio`、`.kt` / `.kts` → `kotlin`。索引默认在 `~/.dsh/lsp-data/dsh-lsp-kotlin`，不写工作区；不需要 JDK，不跑 Gradle/Maven，也不查 stdlib / 外部 jar。精度限于语法层启发式（不做泛型替换，没有补全 / 诊断），边界与 Java 版相同。
 
 设置 →「代码工作区」→「语言服务」里，`dsh-lsp-java`、`dsh-lsp-php`、`dsh-lsp-kotlin` 安装后会显示本地版本并支持「检查更新」「更新」和「卸载」；更新或卸载完成后按提示完全重启 DSH 生效。
+
+### 已经装过、只是 DSH 升级后没对齐
+
+弹窗检测到 profile 里已装的 `@deepseek-ai/dsh-lsp` / `dsh-lsp-stdio` 版本与当前 DSH 不一致（例如 DSH 升级到 0.4.1-alpha.1，管道包还停在 0.4.0-rc.1）时，会直接显示**「一键更新管道包」**按钮：点一下用 DSH 自带的 pnpm 在 profile 里按当前 DSH 版本重装已装的管道包（需要补的必需包也会一并装齐，原本没装的可选 `dsh-tool-lsp` 不会被加上），完成后按提示完全退出 DSH 再打开即可；语言服务器本体不用重装。失败时会在按钮下面给出实际命令和「复制命令」，不再默认把整份安装引导摊在弹窗里。
 
 ### 把引导交给 AI（推荐）
 

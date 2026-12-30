@@ -37,4 +37,6 @@ export const windowsPlatform = {
   needsShell: (path) => /\.(bat|cmd)$/i.test(String(path ?? '')),
   // npm 在 Windows 上是 `npm.cmd`，spawn 必须带 shell（CVE-2024-27980 之后）。
   packageManagerCommand: 'npm.cmd',
+  // pnpm 同样以 .cmd 启动，spawn 需要 shell。
+  pnpmCommand: 'pnpm.cmd',
 }

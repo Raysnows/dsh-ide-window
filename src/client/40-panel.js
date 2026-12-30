@@ -275,7 +275,18 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
       globalThis.removeEventListener('resize', close)
     }
   }, [langMenu])
+  // 管道包结果与更新状态：版本不一致时直接一键更新，不再把安装引导当主流程。
+  const [pipelineNow, setPipelineNow] = useState(pipeline)
+  const [pipelineUpdate, setPipelineUpdate] = useState({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+  const [guideFallback, setGuideFallback] = useState(false)
+  React.useEffect(() => {
+    setPipelineNow(pipeline)
+    setPipelineUpdate({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+    setGuideFallback(false)
+  }, [pipeline])
   if (open !== true) return null
+  const updatable = ideLspPipelineUpdatable(pipelineNow)
+  const aligned = ideLspPipelineAligned(pipelineNow)
   const entry = lang === '' || lang === 'java' || lang === 'other'
     ? undefined
     : IDE_LSP_SERVERS.find((item) => item.id === lang)
@@ -316,6 +327,33 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
       top: viewport > 0 && below + estimate > viewport ? Math.max(8, Math.round(rect.top - estimate - 4)) : below,
       left: Math.round(rect.left),
       width: Math.max(Math.round(rect.width), 280),
+    })
+  }
+  const runPipelineUpdate = () => {
+    if (pipelineUpdate.busy === true) return
+    setPipelineUpdate({ busy: true, done: false, to: '', error: '', command: '', copied: false })
+    void ideLspPipelineUpdateQuery().then((result) => {
+      if (result.ok === true) {
+        const value = result.value ?? {}
+        const to = typeof value.dsh === 'string' && value.dsh !== '' ? value.dsh : String(pipelineNow?.dsh ?? '')
+        const packages = Array.isArray(value.packages) ? value.packages : (pipelineNow?.packages ?? [])
+        setPipelineNow((previous) => ({
+          ...(previous ?? {}),
+          packages,
+          // 版本已对齐；mounted 仍是当前宿主进程的真实状态（重启后才会变）。
+          stale: false,
+        }))
+        setPipelineUpdate({ busy: false, done: true, to, error: '', command: '', copied: false })
+        return
+      }
+      setPipelineUpdate({
+        busy: false,
+        done: false,
+        to: '',
+        error: ideLspPipelineUpdateErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
     })
   }
   const chooser = h('div', { key: 'choose', className: 'iw-setup-choose' }, [
@@ -406,6 +444,41 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     ])
     : h('p', { key: 'note', className: 'iw-setup-note' },
       tr('setupServerNote', { server: entry?.server ?? '', license: entry?.license ?? '' }))
+  // 有已装的管道包、但版本和当前 DSH 对不上：这张卡片的主操作就是更新它们。
+  const pipelineBlock = updatable && pipelineUpdate.done !== true
+    ? h('div', { key: 'pipeline', className: 'iw-setup-pipeline' }, [
+      pipelineUpdate.error === '' ? null : h('div', {
+        key: 'error',
+        className: 'iw-setup-status failed',
+        role: 'status',
+      }, pipelineUpdate.error),
+      pipelineUpdate.command === '' ? null : h('div', { key: 'cmd', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, pipelineUpdate.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const copied = ideCopyToClipboard(pipelineUpdate.command)
+            setPipelineUpdate((previous) => ({ ...previous, copied }))
+          },
+        }, pipelineUpdate.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+      h('button', {
+        key: 'fallback',
+        type: 'button',
+        className: 'iw-setup-linkish',
+        onClick: () => setGuideFallback((previous) => !previous),
+      }, guideFallback ? tr('setupPipelineGuideHide') : tr('setupPipelineGuideShow')),
+    ])
+    : null
+  const pipelineDone = pipelineUpdate.done === true
+    ? h('div', { key: 'pipeline-done', className: 'iw-setup-status success', role: 'status' },
+      tr('setupPipelineUpdated', { version: pipelineUpdate.to }))
+    : null
+  const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)
+  // 这组管道包过期时正文不再说「先选一个主语言」——主操作已经换成一键更新。
+  const pipelineFlow = updatable || aligned || pipelineUpdate.done === true || pipelineUpdate.error !== ''
   return h('div', {
     key: 'backdrop',
     className: 'iw-setup-backdrop',
@@ -419,16 +492,20 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     onPointerDown: (event) => event.stopPropagation(),
   }, [
     h('div', { key: 'title', className: 'iw-setup-title' }, tr('setupTitle')),
-    h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr('setupBody'))),
-    IdeSetupDetected(pipeline, tr),
-    chooser,
-    lang === '' ? null
-      : lang === 'other'
-        ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
-        : h(React.Fragment, { key: 'guide' }, [
-          h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
-          serverNote,
-        ]),
+    h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr(pipelineFlow ? 'setupBodyPipeline' : 'setupBody'))),
+    IdeSetupDetected(pipelineNow, tr),
+    pipelineBlock,
+    pipelineDone,
+    showGuide ? chooser : null,
+    showGuide
+      ? (lang === '' ? null
+        : lang === 'other'
+          ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
+          : h(React.Fragment, { key: 'guide' }, [
+            h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
+            serverNote,
+          ]))
+      : null,
     still === true
       ? h('div', { key: 'still', className: 'iw-setup-still' }, tr('setupStill'))
       : null,
@@ -437,7 +514,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         key: 'check',
         type: 'button',
         className: 'iw-btn',
-        disabled: busy === true,
+        disabled: busy === true || pipelineUpdate.busy === true,
         onClick: onCheck,
       }, busy === true ? tr('setupChecking') : tr('setupRecheck')),
       h('button', {
@@ -446,6 +523,17 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         className: 'iw-btn',
         onClick: onClose,
       }, tr('setupClose')),
+      // 主操作固定在右下角，并用 DSH 的实心主按钮样式，避免用户漏看这一行的小按钮。
+      updatable && pipelineUpdate.done !== true
+        ? h('button', {
+          key: 'pipeline-update',
+          type: 'button',
+          className: 'iw-btn iw-setup-cta',
+          disabled: pipelineUpdate.busy === true || busy === true,
+          'aria-busy': pipelineUpdate.busy === true ? 'true' : undefined,
+          onClick: runPipelineUpdate,
+        }, pipelineUpdate.busy === true ? tr('setupPipelineUpdating') : tr('setupPipelineUpdate'))
+        : null,
     ]),
     // 菜单渲染在卡片最后（fixed 定位），后出现才压得住前面的内容。
     langMenuNode,

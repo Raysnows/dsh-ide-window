@@ -46,6 +46,7 @@ const ROUTE_TEXT = '/dsh-ide/text'
 const ROUTE_DIAG = '/dsh-ide/diagnostics'
 const ROUTE_THEME = '/dsh-ide/theme'
 const ROUTE_LSP_UPDATE = '/dsh-ide/lsp-update'
+const ROUTE_LSP_PIPELINE_UPDATE = '/dsh-ide/lsp-pipeline-update'
 const ROUTE_LSP_BUDGET = '/dsh-ide/lsp-budget'
 const ROUTE_LSP_DETECT = '/dsh-ide/lsp-detect'
 const ROUTE_SYMBOLS = '/dsh-ide/symbols'
@@ -3595,10 +3596,28 @@ export function dshLayoutOf(argv) {
 }
 
 /**
+ * 启动器提供的 profile 事实（运行中的版本、profile 目录、自带的 pnpm）。
+ *
+ * 桌面版由 dsh-desktop-host 提供；旧版 DSH 或单元测试里取不到时回 undefined，
+ * 调用方退回命令行参数与文件系统探测。
+ */
+function profileContextOf(ctx) {
+  try {
+    const value = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined
+    return value !== null && typeof value === 'object' ? value : undefined
+  } catch (error) {
+    void error
+    return undefined
+  }
+}
+
+/**
  * 三件套的安装版本 + 运行中的 DSH 版本。
  *
  * `mounted` 是权威结果（seam 真的挂上了）；`stale` 只在两个版本都读到、
  * 且至少一个不一致时为真，供界面说清「装了但版本不对」而不是笼统的「未就绪」。
+ * 运行中的 DSH 版本与 profile 目录优先取启动器的 profileContext，取不到才从
+ * 命令行参数里的安装目录与 profile 目录推断。
  */
 export function lspPipelineReport(ctx, argv = process.argv) {
   let mounted = false
@@ -3608,20 +3627,210 @@ export function lspPipelineReport(ctx, argv = process.argv) {
     void error
     mounted = false
   }
+  const profileContext = profileContextOf(ctx)
   const { dshDir, profileDir } = dshLayoutOf(argv)
-  const dsh = dshDir === '' ? '' : String(manifestOf(join(dshDir, 'package.json'))?.version ?? '')
+  const profile = typeof profileContext?.dir === 'string' && profileContext.dir !== '' ? profileContext.dir : profileDir
+  const runtimeVersion = typeof profileContext?.runtimeVersion === 'string' && profileContext.runtimeVersion.trim() !== ''
+    ? profileContext.runtimeVersion.trim()
+    : ''
+  const manifestVersion = dshDir === '' ? '' : String(manifestOf(join(dshDir, 'package.json'))?.version ?? '')
+  const dsh = runtimeVersion !== '' ? runtimeVersion : manifestVersion
   const packages = LSP_PIPELINE_PACKAGES.map((name) => ({
     name,
-    version: profileDir === '' ? '' : String(manifestOf(join(profileDir, 'node_modules', name, 'package.json'))?.version ?? ''),
+    version: profile === '' ? '' : String(manifestOf(join(profile, 'node_modules', name, 'package.json'))?.version ?? ''),
   }))
   const installed = packages.filter((entry) => entry.version !== '')
   return {
     mounted,
     dsh,
-    profile: profileDir,
+    profile,
     packages,
     stale: dsh !== '' && installed.some((entry) => entry.version !== dsh),
   }
+}
+
+/**
+ * DSH 自带运行时里的 Node 与 pnpm（按引导里的 `dsh-runtimes/<运行时>/dependencies` 布局）。
+ *
+ * 启动器给了 packageManager 时用不上它；这里主要给「手动重跑命令」和旧版 DSH
+ * 兜底。找不到返回 null，调用方再退回 PATH 上的 pnpm。
+ */
+export function dshRuntimeOf(home) {
+  const base = join(String(home ?? ''), 'dsh-runtimes')
+  let entries
+  try {
+    entries = readdirSync(base, { withFileTypes: true })
+  } catch (error) {
+    void error
+    return null
+  }
+  const names = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort((left, right) => {
+      const priority = Number(right === 'dsh-primary-runtime') - Number(left === 'dsh-primary-runtime')
+      return priority !== 0 ? priority : right.localeCompare(left)
+    })
+  for (const name of names) {
+    const dependencies = join(base, name, 'dependencies')
+    const node = [join(dependencies, 'node', 'bin', 'node'), join(dependencies, 'node', 'node.exe')]
+      .find((candidate) => existsSync(candidate))
+    const pnpm = join(dependencies, 'pnpm', 'bin', 'pnpm.cjs')
+    if (node !== undefined && existsSync(pnpm)) return { node, pnpm }
+  }
+  return null
+}
+
+/**
+ * 对齐版本时需要安装的管道包：已装的都更新；必需的 dsh-lsp / dsh-lsp-stdio
+ * 缺一个就补上，可选的 dsh-tool-lsp 只在原本就装了时才一起更新。
+ */
+export function lspPipelineTargetsOf(report) {
+  const packages = Array.isArray(report?.packages) ? report.packages : []
+  const installed = packages.filter((entry) => typeof entry?.name === 'string' && typeof entry?.version === 'string' && entry.version !== '')
+  if (installed.length === 0) return []
+  const names = new Set(installed.map((entry) => entry.name))
+  for (const name of LSP_PIPELINE_PACKAGES.slice(0, 2)) names.add(name)
+  return LSP_PIPELINE_PACKAGES.filter((name) => names.has(name))
+}
+
+/** 失败时贴给用户手动重跑的命令：优先 DSH 自带的 Node + pnpm.cjs。 */
+function lspPipelineManualLineOf(home, addArgs, managed, platformImpl = platform) {
+  const runtime = dshRuntimeOf(home)
+  if (runtime !== null) return shellCommandLine(runtime.node, [runtime.pnpm, ...addArgs])
+  const command = managed !== undefined ? managed.command : platform.pnpmCommand
+  const args = managed !== undefined ? [...managed.args, ...addArgs] : addArgs
+  const line = shellCommandLine(command, args)
+  if (managed === undefined) return line
+  // 桌面端交给 pnpm 的是 Electron 可执行文件，手动跑要带上 ELECTRON_RUN_AS_NODE。
+  return platformImpl.name === 'windows' ? `$env:ELECTRON_RUN_AS_NODE='1'; ${line}` : `ELECTRON_RUN_AS_NODE=1 ${line}`
+}
+
+/**
+ * 在 profile 里执行 `pnpm add --save-exact …` 的命令与参数。
+ *
+ * 优先用启动器的 packageManager（与 DSH 插件管理器的 pnpm 完全同一条路径：
+ * 桌面版是 Electron 可执行文件 + 自带 pnpm，并带它要求的 env）；没有才用
+ * `<DSH 主目录>/dsh-runtimes` 里的 Node + pnpm.cjs；最后才退回 PATH 的 pnpm。
+ */
+export function lspPipelineAddCommandOf(profileContext, home, specs, platformImpl = platform) {
+  const addArgs = ['add', '--save-exact', ...specs]
+  const manager = profileContext?.packageManager
+  const hasManager = manager !== null && typeof manager === 'object'
+    && typeof manager.command === 'string' && manager.command !== ''
+    && Array.isArray(manager.args)
+  if (hasManager) {
+    const managed = { command: manager.command, args: manager.args.map(String) }
+    return {
+      command: managed.command,
+      args: [...managed.args, ...addArgs],
+      env: manager.env !== null && typeof manager.env === 'object' ? { ...manager.env } : {},
+      shell: platformImpl.needsShell(managed.command),
+      line: lspPipelineManualLineOf(home, addArgs, managed, platformImpl),
+    }
+  }
+  const runtime = dshRuntimeOf(home)
+  if (runtime !== null) {
+    const args = [runtime.pnpm, ...addArgs]
+    return {
+      command: runtime.node,
+      args,
+      env: {},
+      shell: platformImpl.needsShell(runtime.node),
+      line: shellCommandLine(runtime.node, args),
+    }
+  }
+  return {
+    command: platformImpl.pnpmCommand,
+    args: addArgs,
+    env: {},
+    shell: platformImpl.needsShell(platformImpl.pnpmCommand),
+    line: shellCommandLine(platformImpl.pnpmCommand, addArgs),
+  }
+}
+
+/** 正在进行的一键更新：连点两次加入同一次安装，不并发写 profile。 */
+let lspPipelineUpdateInFlight = null
+
+async function lspPipelineUpdate(ctx, options) {
+  if (lspPipelineUpdateInFlight !== null) return lspPipelineUpdateInFlight
+  lspPipelineUpdateInFlight = (async () => {
+    const argv = Array.isArray(options?.argv) ? options.argv : process.argv
+    const report = lspPipelineReport(ctx, argv)
+    if (report.profile === '' || report.dsh === '') {
+      throw new RouteError(409, 'lsp-pipeline-layout-missing', 'could not locate the running DSH version and profile directory', '')
+    }
+    const targets = lspPipelineTargetsOf(report)
+    if (targets.length === 0) {
+      throw new RouteError(409, 'lsp-pipeline-no-packages', 'no DSH LSP pipeline package is installed in this profile', '')
+    }
+    const before = new Map(report.packages.map((entry) => [entry.name, entry.version]))
+    const outdated = targets.filter((name) => before.get(name) !== report.dsh)
+    if (outdated.length === 0) {
+      return {
+        upToDate: true,
+        dsh: report.dsh,
+        profile: report.profile,
+        updated: [],
+        packages: report.packages,
+        restartRequired: report.mounted !== true,
+      }
+    }
+    const profileContext = options?.profileContext ?? profileContextOf(ctx)
+    const home = typeof profileContext?.home === 'string' && profileContext.home !== '' ? profileContext.home : dshHomeDir()
+    const specs = outdated.map((name) => `${name}@${report.dsh}`)
+    const command = lspPipelineAddCommandOf(profileContext, home, specs)
+    const runner = typeof options?.run === 'function' ? options.run : runCommand
+    const args = command.shell === true ? shellArgv(command.command, command.args, true) : command.args
+    const result = await runner(command.command, args, report.profile, {
+      timeoutMs: LSP_UPDATE_TIMEOUT_MS,
+      maxOutputChars: 256 * 1024,
+      shell: command.shell === true,
+      env: Object.keys(command.env ?? {}).length === 0 ? undefined : command.env,
+    })
+    const detail = [String(result.stdout ?? ''), String(result.stderr ?? '')]
+      .map((text) => text.trim())
+      .filter((text) => text !== '')
+      .join('\n')
+      .slice(-600)
+    if (result.timedOut === true || result.code !== 0) {
+      const reason = result.timedOut === true
+        ? `pnpm add timed out after ${LSP_UPDATE_TIMEOUT_MS}ms`
+        : detail !== '' ? detail : `pnpm add exited ${String(result.code)}`
+      throw new RouteError(502, 'lsp-pipeline-update-failed', reason, command.line)
+    }
+    const after = lspPipelineReport(ctx, argv)
+    const remaining = targets
+      .map((name) => ({ name, version: after.packages.find((entry) => entry.name === name)?.version ?? '' }))
+      .filter((entry) => entry.version !== report.dsh)
+    if (remaining.length > 0) {
+      const actual = remaining.map((entry) => `${entry.name}@${entry.version === '' ? 'missing' : entry.version}`).join(', ')
+      const suffix = detail === '' ? '' : `: ${detail}`
+      throw new RouteError(502, 'lsp-pipeline-update-stale', `still ${actual} after the install (expected ${report.dsh})${suffix}`, command.line, { expected: report.dsh, packages: remaining })
+    }
+    const updated = targets.map((name) => ({ name, from: before.get(name) ?? '', to: report.dsh }))
+    logEvent('info', 'lsp', `aligned LSP pipeline packages with DSH ${report.dsh}`, updated.map((entry) => `${entry.name}: ${entry.from === '' ? 'missing' : entry.from} → ${entry.to}`).join(', '))
+    return {
+      upToDate: false,
+      dsh: report.dsh,
+      profile: report.profile,
+      updated,
+      packages: after.packages,
+      restartRequired: true,
+    }
+  })()
+  try {
+    return await lspPipelineUpdateInFlight
+  } finally {
+    lspPipelineUpdateInFlight = null
+  }
+}
+
+/** `status` 返回版本与要补齐的包；`update` 用当前 DSH 的版本重装管道包。 */
+export async function lspPipelineUpdateCommand(ctx, payload, options = {}) {
+  if (payload?.action === 'update') return lspPipelineUpdate(ctx, options)
+  const report = lspPipelineReport(ctx, options?.argv ?? process.argv)
+  return { ...report, targets: lspPipelineTargetsOf(report) }
 }
 
 export function doctorReport(ctx) {
@@ -4035,7 +4244,7 @@ function createHandler(ctx) {
         return
       }
       pathname = new URL(request.url ?? '/', 'http://dsh-ide.internal').pathname
-      if (pathname !== ROUTE_LSP && pathname !== ROUTE_GREP && pathname !== ROUTE_DIFF && pathname !== ROUTE_JAR && pathname !== ROUTE_STATUS && pathname !== ROUTE_BLAME && pathname !== ROUTE_DOCTOR && pathname !== ROUTE_KINDS && pathname !== ROUTE_LOG && pathname !== ROUTE_REFS && pathname !== ROUTE_PATCH && pathname !== ROUTE_TEXT && pathname !== ROUTE_DIAG && pathname !== ROUTE_LSP_UPDATE && pathname !== ROUTE_LSP_BUDGET && pathname !== ROUTE_LSP_DETECT && pathname !== ROUTE_SYMBOLS && pathname !== ROUTE_PLUGIN_UPDATE && pathname !== ROUTE_GIT) {
+      if (pathname !== ROUTE_LSP && pathname !== ROUTE_GREP && pathname !== ROUTE_DIFF && pathname !== ROUTE_JAR && pathname !== ROUTE_STATUS && pathname !== ROUTE_BLAME && pathname !== ROUTE_DOCTOR && pathname !== ROUTE_KINDS && pathname !== ROUTE_LOG && pathname !== ROUTE_REFS && pathname !== ROUTE_PATCH && pathname !== ROUTE_TEXT && pathname !== ROUTE_DIAG && pathname !== ROUTE_LSP_UPDATE && pathname !== ROUTE_LSP_PIPELINE_UPDATE && pathname !== ROUTE_LSP_BUDGET && pathname !== ROUTE_LSP_DETECT && pathname !== ROUTE_SYMBOLS && pathname !== ROUTE_PLUGIN_UPDATE && pathname !== ROUTE_GIT) {
         writeJson(response, 404, { ok: false, error: { code: 'not-found', message: 'unknown route' } })
         return
       }
@@ -4043,8 +4252,8 @@ function createHandler(ctx) {
       // Everything below reads or reports on the workspace, so the payload must
       // name the live Session and its own root.
       // 插件自身更新是应用级操作：不读写工作区，没有会话也能查版本、装新版本。
-      // 插件自更新和语言服务预算都是应用级设置，不属于当前会话工作区。
-      const refused = pathname === ROUTE_PLUGIN_UPDATE || pathname === ROUTE_LSP_BUDGET
+      // 插件自更新、LSP 管道包更新和语言服务预算都是应用级设置，不属于当前会话工作区。
+      const refused = pathname === ROUTE_PLUGIN_UPDATE || pathname === ROUTE_LSP_PIPELINE_UPDATE || pathname === ROUTE_LSP_BUDGET
         ? undefined
         : await scopeRefusal(ctx, payload, pathname)
       if (refused !== undefined) {
@@ -4083,6 +4292,8 @@ function createHandler(ctx) {
                 ? diagnosticsReport(payload)
               : pathname === ROUTE_LSP_UPDATE
                 ? await lspUpdateCommand(payload)
+              : pathname === ROUTE_LSP_PIPELINE_UPDATE
+                ? await lspPipelineUpdateCommand(ctx, payload)
               : pathname === ROUTE_LSP_BUDGET
                 ? await lspSourceJarBudgetCommand(ctx, payload)
               : pathname === ROUTE_LSP_DETECT
@@ -4202,6 +4413,11 @@ export function apply(ctx) {
     path: ROUTE_LSP_BUDGET,
     handler,
   }), 'dsh-ide-window: lsp budget route')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: ROUTE_LSP_PIPELINE_UPDATE,
+    handler,
+  }), 'dsh-ide-window: lsp pipeline update route')
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE_LSP_DETECT,

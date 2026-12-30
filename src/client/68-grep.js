@@ -279,6 +279,89 @@ function ideLspPipelineOf(value) {
 }
 
 /**
+ * 这组管道包能不能一键对齐到当前 DSH。
+ *
+ * 只有在「已经装了管道包」且「版本与运行中的 DSH 不一致」时才走一键更新；
+ * 一个都没装（全新环境）仍交给安装引导选语言，因为那还要装语言服务器本体。
+ */
+function ideLspPipelineUpdatable(pipeline) {
+  if (pipeline === null || pipeline === undefined) return false
+  if (typeof pipeline.dsh !== 'string' || pipeline.dsh === '') return false
+  if (typeof pipeline.profile !== 'string' || pipeline.profile === '') return false
+  if (pipeline.stale !== true) return false
+  const rows = Array.isArray(pipeline.packages) ? pipeline.packages : []
+  return rows.some((row) => row.version !== '')
+}
+
+/**
+ * 已装的管道包是不是已经全部对齐到当前 DSH（必需的两个都在、没有过期版本）。
+ *
+ * 这个状态下弹窗只提示「完全退出 DSH 再打开」，不该再把语言安装引导摊出来；
+ * 可选 dsh-tool-lsp 没装不算未对齐。
+ */
+function ideLspPipelineAligned(pipeline) {
+  if (pipeline === null || pipeline === undefined) return false
+  if (typeof pipeline.dsh !== 'string' || pipeline.dsh === '') return false
+  if (pipeline.stale === true) return false
+  const rows = Array.isArray(pipeline.packages) ? pipeline.packages : []
+  const installed = rows.filter((row) => row.version !== '')
+  if (installed.length === 0) return false
+  if (rows.length < 2 || rows.slice(0, 2).some((row) => row.version === '')) return false
+  return installed.every((row) => row.version === pipeline.dsh)
+}
+
+/**
+ * 请宿主把 DSH 侧的 LSP 管道包更新到运行中的 DSH 版本。
+ *
+ * 宿主用启动器自己的 pnpm 在 profile 里装包并回读版本，失败时带回实际执行的
+ * 命令，界面可以直接复制，不再把整份安装引导塞进对话框。
+ */
+async function ideLspPipelineUpdateQuery() {
+  const base = typeof document !== 'undefined' && typeof document.baseURI === 'string'
+    ? document.baseURI
+    : 'http://dsh.internal/'
+  try {
+    const response = await fetch(new URL('dsh-ide/lsp-pipeline-update', base).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(ideSessionBody({ action: 'update' })),
+    })
+    const parsed = await response.json().catch(() => null)
+    if (parsed === null) return { ok: false, error: `http-${response.status}`, code: '', details: {}, command: '' }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: parsed.error?.message ?? parsed.error?.code ?? 'failed',
+        code: typeof parsed.error?.code === 'string' ? parsed.error.code : '',
+        details: parsed.error?.details ?? {},
+        command: typeof parsed.error?.command === 'string' ? parsed.error.command : '',
+      }
+    }
+    return { ok: true, value: parsed.value ?? {} }
+  } catch (error) {
+    void error
+    return { ok: false, error: 'network', code: 'network', details: {}, command: '' }
+  }
+}
+
+/** 管道包更新的失败文案：能按宿主失败码翻的就翻，其余用宿主原文或兜底句。 */
+function ideLspPipelineUpdateErrorText(result, tr) {
+  if (result?.code === 'lsp-pipeline-layout-missing') return tr('setupPipelineErrorLayout')
+  if (result?.code === 'lsp-pipeline-no-packages') return tr('setupPipelineErrorNoPackages')
+  if (result?.code === 'lsp-pipeline-update-stale') {
+    const expected = String(result?.details?.expected ?? '')
+    return expected === '' ? tr('setupPipelineErrorStaleGeneric') : tr('setupPipelineErrorStale', { version: expected })
+  }
+  if (result?.code === 'lsp-pipeline-update-failed') {
+    const detail = String(result?.error ?? '').trim()
+    return detail === '' ? tr('setupPipelineErrorFailed') : tr('setupPipelineErrorFailedDetail', { detail })
+  }
+  if (result?.code === 'network') return tr('setupPipelineErrorNetwork')
+  const message = String(result?.error ?? '').trim()
+  return message === '' ? tr('setupPipelineErrorFailed') : message
+}
+
+/**
  * One install guide, exactly as it ships (`docs/guides/*.md`, inlined by build.mjs).
  *
  * @returns the markdown, or '' for an unknown id.

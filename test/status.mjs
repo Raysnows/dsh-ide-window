@@ -10,7 +10,7 @@
  * These fixtures are the exact shapes `git status --porcelain=v1 -z` prints,
  * including the rename/copy pair whose second field has no status prefix.
  */
-import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, lspUpdateCommand, lspUpdatePackageOf, LSP_SOURCE_JAR_BUDGET_DEFAULT } from '../index.js'
+import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, lspUpdateCommand, lspUpdatePackageOf, LSP_SOURCE_JAR_BUDGET_DEFAULT, LSP_PIPELINE_PACKAGES, dshRuntimeOf, lspPipelineTargetsOf, lspPipelineAddCommandOf, lspPipelineUpdateCommand } from '../index.js'
 import { macPlatform, windowsPlatform, platform } from '../platform/index.js'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -171,6 +171,204 @@ const nul = (fields) => fields.map((field) => `${field}\0`).join('')
     'pipeline: without a layout nothing is claimed stale', JSON.stringify(blind))
   check(doctorReport({ get: () => undefined }).lspPipeline?.mounted === false,
     'doctor: the pipeline verdict travels with the doctor report')
+
+  rmSync(stage, { recursive: true, force: true })
+}
+
+// ---- LSP 管道包一键更新 -----------------------------------------------------
+// DSH 升级后 profile 里的三件套会停在旧版本；弹窗要能直接按当前 DSH 版本重装，
+// 不再把整份安装引导交给对话。这里锁住版本来源、目标包、命令拼装与失败回执。
+{
+  const stage = mkdtempSync(join(tmpdir(), 'iw-lsp-pipeline-'))
+  const profileDir = join(stage, 'profiles', 'desktop')
+  const putPackage = (name, version) => {
+    const dir = join(profileDir, 'node_modules', ...name.split('/'))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }))
+  }
+  putPackage('@deepseek-ai/dsh-lsp', '0.4.1-alpha.1')
+  putPackage('@deepseek-ai/dsh-lsp-stdio', '0.4.1-alpha.1')
+
+  const contextOf = (profileContext) => ({
+    get: (name) => {
+      if (name === 'profileContext') return profileContext
+      return undefined
+    },
+  })
+  const fromContext = lspPipelineReport(
+    contextOf({ dir: profileDir, runtimeVersion: '0.4.1-alpha.1' }),
+    ['node'],
+  )
+  check(fromContext.dsh === '0.4.1-alpha.1', 'pipeline: the launcher runtimeVersion wins over argv detection', fromContext.dsh)
+  check(fromContext.profile === profileDir, 'pipeline: the launcher profile directory wins over argv detection', fromContext.profile)
+  check(fromContext.stale === false, 'pipeline: versions from the launcher context still compare with the installed packages')
+
+  const targetsOf = (installed) => lspPipelineTargetsOf({
+    packages: LSP_PIPELINE_PACKAGES.map((name) => ({ name, version: installed[name] ?? '' })),
+  })
+  check(targetsOf({}).length === 0, 'pipeline update: nothing is installed, so one-click update stays off')
+  check(targetsOf({ '@deepseek-ai/dsh-lsp': '0.4.0-rc.1' }).join(',') === '@deepseek-ai/dsh-lsp,@deepseek-ai/dsh-lsp-stdio',
+    'pipeline update: the missing required companion is installed alongside the stale package', targetsOf({ '@deepseek-ai/dsh-lsp': '0.4.0-rc.1' }).join(','))
+  check(targetsOf({ '@deepseek-ai/dsh-lsp': '0.4.0-rc.1', '@deepseek-ai/dsh-lsp-stdio': '0.4.0-rc.1' }).every((name) => !name.includes('tool-lsp')),
+    'pipeline update: an absent optional dsh-tool-lsp is not installed behind the user\'s back')
+  check(targetsOf({ '@deepseek-ai/dsh-lsp': '0.4.0-rc.1', '@deepseek-ai/dsh-tool-lsp': '0.4.0-rc.1' }).includes('@deepseek-ai/dsh-tool-lsp'),
+    'pipeline update: an installed optional package is aligned too')
+
+  const runtimeHome = join(stage, 'runtime-home')
+  const primaryPnpm = join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs')
+  const primaryNode = join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', 'bin', 'node')
+  mkdirSync(join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin'), { recursive: true })
+  mkdirSync(join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', 'bin'), { recursive: true })
+  writeFileSync(primaryPnpm, '')
+  writeFileSync(primaryNode, '')
+  const olderRuntime = join(runtimeHome, 'dsh-runtimes', 'other-runtime', 'dependencies')
+  mkdirSync(join(olderRuntime, 'node', 'bin'), { recursive: true })
+  mkdirSync(join(olderRuntime, 'pnpm', 'bin'), { recursive: true })
+  writeFileSync(join(olderRuntime, 'node', 'bin', 'node'), '')
+  writeFileSync(join(olderRuntime, 'pnpm', 'bin', 'pnpm.cjs'), '')
+  const runtime = dshRuntimeOf(runtimeHome)
+  check(runtime?.node === primaryNode && runtime?.pnpm === primaryPnpm,
+    'runtime: the primary runtime is preferred over other dsh-runtimes directories', JSON.stringify(runtime))
+  check(dshRuntimeOf(join(stage, 'no-runtimes')) === null, 'runtime: a home without dsh-runtimes yields null')
+  const windowsHome = join(stage, 'windows-home')
+  mkdirSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'node'), { recursive: true })
+  mkdirSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'pnpm', 'bin'), { recursive: true })
+  writeFileSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'node', 'node.exe'), '')
+  writeFileSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'), '')
+  check(dshRuntimeOf(windowsHome)?.node.endsWith('node.exe'), 'runtime: the Windows node.exe layout is found too',
+    String(dshRuntimeOf(windowsHome)?.node))
+
+  const spec = '@deepseek-ai/dsh-lsp@0.4.1-alpha.1'
+  const managed = lspPipelineAddCommandOf({
+    packageManager: {
+      command: '/fake/electron',
+      args: ['--expose-internals', '/fake/pnpm.cjs'],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    },
+  }, join(stage, 'no-runtimes'), [spec])
+  check(managed.command === '/fake/electron' && managed.args.slice(-3).join(' ') === `add --save-exact ${spec}`,
+    'pipeline command: the launcher packageManager is used with pnpm add --save-exact', managed.args.join(' '))
+  check(managed.env.ELECTRON_RUN_AS_NODE === '1' && managed.shell === false,
+    'pipeline command: the launcher environment travels with the install', JSON.stringify(managed.env))
+  check(managed.line.includes('add --save-exact') && managed.line.includes(spec),
+    'pipeline command: the copyable line contains the real pnpm arguments', managed.line)
+  const bundled = lspPipelineAddCommandOf(undefined, runtimeHome, [spec])
+  check(bundled.command === primaryNode && bundled.args[0] === primaryPnpm,
+    'pipeline command: without a launcher packageManager the bundled node + pnpm.cjs are used', JSON.stringify(bundled.args))
+  const fromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec])
+  check(fromPath.command === platform.pnpmCommand && fromPath.args[0] === 'add',
+    'pipeline command: without any runtime the PATH pnpm is the last resort', fromPath.command)
+  // Windows 桌面端：启动器命令是 .exe（无需 shell），没有启动器时 pnpm.cmd 必须走 shell；
+  // 手动重跑命令在缺少自带运行时时按 PowerShell 的语法带上 ELECTRON_RUN_AS_NODE。
+  const winManaged = lspPipelineAddCommandOf({
+    packageManager: {
+      command: 'C:\\Program Files\\DeepSeek Harness\\DeepSeek Harness.exe',
+      args: ['--expose-internals', 'C:\\Users\\John Doe\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\pnpm\\bin\\pnpm.cjs'],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    },
+  }, join(stage, 'no-runtimes'), [spec], windowsPlatform)
+  check(winManaged.shell === false && winManaged.command.endsWith('DeepSeek Harness.exe'),
+    'windows: the launcher Electron executable is spawned directly with its env', winManaged.command)
+  check(winManaged.line.startsWith("$env:ELECTRON_RUN_AS_NODE='1'; "),
+    'windows: a manual retry without a bundled runtime uses PowerShell env syntax', winManaged.line)
+  const winBundled = lspPipelineAddCommandOf(undefined, windowsHome, [spec], windowsPlatform)
+  check(winBundled.command.endsWith('node.exe') && winBundled.shell === false && winBundled.line.includes('pnpm.cjs'),
+    'windows: the bundled runtime uses node.exe with pnpm.cjs and no shell', winBundled.line)
+  const winFromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec], windowsPlatform)
+  check(winFromPath.command === 'pnpm.cmd' && winFromPath.shell === true,
+    'windows: the PATH fallback is pnpm.cmd and opts into shell spawning', JSON.stringify({ command: winFromPath.command, shell: winFromPath.shell }))
+  check(shellArgv(winFromPath.command, winFromPath.args, true).every((value) => value.startsWith('"') && value.endsWith('"')),
+    'windows: every argument of the shell-spawned pnpm.cmd is quoted', shellArgv(winFromPath.command, winFromPath.args, true).join(' '))
+
+  putPackage('@deepseek-ai/dsh-lsp', '0.4.0-rc.1')
+  putPackage('@deepseek-ai/dsh-lsp-stdio', '0.4.0-rc.1')
+  const calls = []
+  const run = async (command, args, cwd, options) => {
+    calls.push({ command, args, cwd, options })
+    const start = args.indexOf('--save-exact')
+    for (const entry of args.slice(start + 1)) {
+      const at = entry.lastIndexOf('@')
+      putPackage(entry.slice(0, at), entry.slice(at + 1))
+    }
+    return { code: 0, stdout: 'Done in 1s', stderr: '', timedOut: false }
+  }
+  const profileContext = {
+    dir: profileDir,
+    home: stage,
+    runtimeVersion: '0.4.1-alpha.1',
+    packageManager: {
+      command: '/fake/electron',
+      args: ['--expose-internals', '/fake/pnpm.cjs'],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    },
+  }
+  const ctx = contextOf(profileContext)
+  const updated = await lspPipelineUpdateCommand(ctx, { action: 'update' }, { argv: ['node'], run })
+  check(calls.length === 1 && calls[0].cwd === profileDir, 'pipeline update: pnpm runs inside the profile directory', JSON.stringify(calls[0]?.cwd))
+  check(calls[0].args.includes(spec) && calls[0].args.includes('@deepseek-ai/dsh-lsp-stdio@0.4.1-alpha.1'),
+    'pipeline update: the install pins every target to the running DSH version', calls[0].args.join(' '))
+  check(calls[0].args.every((value) => !value.includes('dsh-tool-lsp')),
+    'pipeline update: an absent optional package is not added by the update', calls[0].args.join(' '))
+  check(calls[0].options.env?.ELECTRON_RUN_AS_NODE === '1',
+    'pipeline update: the launcher pnpm environment is passed to the child process', JSON.stringify(calls[0].options.env))
+  check(updated.upToDate === false && updated.dsh === '0.4.1-alpha.1' && updated.updated.length === 2
+    && updated.packages.find((entry) => entry.name === '@deepseek-ai/dsh-lsp')?.version === '0.4.1-alpha.1',
+  'pipeline update: success reports the updated versions read back from disk', JSON.stringify(updated))
+  check(updated.restartRequired === true, 'pipeline update: success asks for a restart')
+  const again = await lspPipelineUpdateCommand(ctx, { action: 'update' }, { argv: ['node'], run })
+  check(again.upToDate === true && calls.length === 1, 'pipeline update: an aligned profile is not reinstalled')
+  const status = await lspPipelineUpdateCommand(ctx, { action: 'status' }, { argv: ['node'] })
+  check(status.targets?.join(',') === '@deepseek-ai/dsh-lsp,@deepseek-ai/dsh-lsp-stdio',
+    'pipeline status: targets are reported for diagnostics', JSON.stringify(status.targets))
+
+  putPackage('@deepseek-ai/dsh-lsp', '0.4.0-rc.1')
+  putPackage('@deepseek-ai/dsh-lsp-stdio', '0.4.0-rc.1')
+  let failed
+  try {
+    await lspPipelineUpdateCommand(ctx, { action: 'update' }, {
+      argv: ['node'],
+      run: async () => ({ code: 1, stdout: '', stderr: 'ERR_PNPM_FETCH_404 @deepseek-ai/dsh-lsp@0.4.1-alpha.1', timedOut: false }),
+    })
+  } catch (error) {
+    failed = error
+  }
+  check(failed?.code === 'lsp-pipeline-update-failed' && String(failed.message).includes('ERR_PNPM_FETCH_404'),
+    'pipeline update: a failing pnpm keeps its diagnostic', String(failed?.message))
+  check(typeof failed?.command === 'string' && failed.command.includes('add --save-exact'),
+    'pipeline update: a failure carries the command to retry by hand', String(failed?.command))
+  let staleFailure
+  try {
+    await lspPipelineUpdateCommand(ctx, { action: 'update' }, {
+      argv: ['node'],
+      run: async () => ({ code: 0, stdout: 'Done in 1s', stderr: '', timedOut: false }),
+    })
+  } catch (error) {
+    staleFailure = error
+  }
+  check(staleFailure?.code === 'lsp-pipeline-update-stale' && staleFailure.details?.expected === '0.4.1-alpha.1',
+    'pipeline update: a zero exit with old versions on disk is reported as stale', JSON.stringify(staleFailure?.details))
+
+  let layoutFailure
+  try {
+    await lspPipelineUpdateCommand({ get: () => undefined }, { action: 'update' }, { argv: ['node'], run })
+  } catch (error) {
+    layoutFailure = error
+  }
+  check(layoutFailure?.code === 'lsp-pipeline-layout-missing', 'pipeline update: an undetectable profile/version is refused', layoutFailure?.code)
+
+  const emptyStage = join(stage, 'empty-profile')
+  mkdirSync(emptyStage, { recursive: true })
+  let emptyFailure
+  try {
+    await lspPipelineUpdateCommand(
+      contextOf({ dir: emptyStage, home: stage, runtimeVersion: '0.4.1-alpha.1' }),
+      { action: 'update' },
+      { argv: ['node'], run },
+    )
+  } catch (error) {
+    emptyFailure = error
+  }
+  check(emptyFailure?.code === 'lsp-pipeline-no-packages', 'pipeline update: a profile with no pipeline packages asks for the install guide', emptyFailure?.code)
 
   rmSync(stage, { recursive: true, force: true })
 }

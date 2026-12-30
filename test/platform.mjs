@@ -45,6 +45,9 @@ check(windowsPlatform.needsShell('C:\\tools\\npm.cmd') === true, 'Windows spawns
 check(windowsPlatform.needsShell('C:\\tools\\server.bat') === true, 'Windows spawns .bat launchers through a shell', 'server.bat')
 check(windowsPlatform.needsShell('C:\\tools\\server.exe') === false, 'a Windows .exe needs no shell', 'server.exe')
 check(macPlatform.needsShell('/opt/tools/server') === false, 'macOS never needs a shell', 'server')
+check(macPlatform.pnpmCommand === 'pnpm', 'macOS runs pnpm from PATH by its bare name', macPlatform.pnpmCommand)
+check(windowsPlatform.pnpmCommand === 'pnpm.cmd', 'Windows names the pnpm.cmd launcher', windowsPlatform.pnpmCommand)
+check(windowsPlatform.needsShell(windowsPlatform.pnpmCommand) === true, 'the Windows pnpm launcher is spawned through a shell')
 
 const failed = checks.filter((entry) => entry.ok !== true)
 for (const entry of checks) if (entry.ok === true) console.log(`  ✓ ${entry.label}`)

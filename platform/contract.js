@@ -28,6 +28,7 @@
  * @property {string[]} ripgrepSuffixes     Binary paths inside the bundled packages.
  * @property {(path: string) => boolean} needsShell  `spawn` needs `shell: true`
  * @property {string} packageManagerCommand  The npm launcher (`npm` / `npm.cmd`).
+ * @property {string} pnpmCommand           The pnpm launcher (`pnpm` / `pnpm.cmd`).
  */
 
 /** Every member a platform implementation must carry. */
@@ -40,4 +41,5 @@ export const PLATFORM_METHODS = [
   'ripgrepSuffixes',
   'needsShell',
   'packageManagerCommand',
+  'pnpmCommand',
 ]

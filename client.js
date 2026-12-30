@@ -206,6 +206,7 @@ window.__ModuleLoader__.load({
     "gutterMenuUnannotate": "Close Git annotate",
     "setupTitle": "Code navigation is not ready",
     "setupBody": "Browsing, search, Git and copying references work already; jumping, call chains and usage counts need a language server for this workspace. Pick your main language and the matching install guide appears below.",
+    "setupBodyPipeline": "Browsing, search, Git and copying references work already; jumping, call chains and usage counts depend on the DSH-side LSP pipeline packages. Update the installed pipeline packages to the running DSH version and restart to restore them (the language server itself does not need reinstalling).",
     "setupStepGuide": "Press “Copy the install guide (for an AI)” below and paste it into any AI assistant (DSH’s own conversation works). It probes this machine — OS, DSH version, profile — and installs the pipeline packages, the server and the config.",
     "setupStepRestart": "Quit DSH completely (⌘Q / tray exit) and reopen it.",
     "setupCopyGuide": "Copy the install guide (for an AI)",
@@ -222,9 +223,21 @@ window.__ModuleLoader__.load({
     "setupDetectedDsh": "Running DSH {version}",
     "setupDetectedDshUnknown": "Running DSH version not detected",
     "setupDetectedMissing": "Not installed",
-    "setupDetectedStale": "These versions do not match the running DSH: a DSH upgrade does not upgrade them, so reinstall them at the DSH version (the language server itself stays as it is).",
+    "setupDetectedStale": "These versions do not match the running DSH: a DSH upgrade does not upgrade them; the language server itself does not need reinstalling.",
     "setupDetectedMissingAll": "The DSH-side pipeline packages are missing: install them with the guide below (the language server is separate).",
     "setupDetectedRestart": "Versions match, but LSP is not mounted yet: fully quit DSH and reopen (the Host reads it at startup only).",
+    "setupPipelineUpdate": "Update pipeline packages",
+    "setupPipelineUpdating": "Updating pipeline packages…",
+    "setupPipelineUpdated": "Updated to {version}. Fully quit DSH and reopen it.",
+    "setupPipelineGuideShow": "Still need a language server? Copy the install guide",
+    "setupPipelineGuideHide": "Hide the install guide",
+    "setupPipelineErrorLayout": "Could not detect the running DSH version or profile. Use the install guide to fix it manually.",
+    "setupPipelineErrorNoPackages": "No LSP pipeline package is installed in this profile. Use the install guide to install it.",
+    "setupPipelineErrorStale": "The version is still {version} after the update. Copy the command below and run it manually.",
+    "setupPipelineErrorStaleGeneric": "The versions still do not match after the update. Copy the command below and run it manually.",
+    "setupPipelineErrorFailed": "Update failed. Copy the command below and run it manually.",
+    "setupPipelineErrorFailedDetail": "Update failed: {detail}",
+    "setupPipelineErrorNetwork": "Could not reach the local update service. Try again later.",
     "treeRevealNone": "No file is open",
     "treeExpandAll": "Expand all",
     "treeCollapseAll": "Collapse all",
@@ -1112,6 +1125,7 @@ window.__ModuleLoader__.load({
     "gutterMenuUnannotate": "关闭 Git 追溯注解",
     "setupTitle": "代码导航未就绪",
     "setupBody": "浏览、搜索、Git、复制引用都能用；跳转、调用链、用法计数需要先给这个工作区装一个语言服务。先选一个主语言，下面会给出对应的安装引导。",
+    "setupBodyPipeline": "浏览、搜索、Git、复制引用都能用；跳转、调用链、用法计数依赖 DSH 侧的 LSP 管道包。把已安装的管道包更新到当前 DSH 版本，重启后即可恢复（语言服务器本体不用重装）。",
     "setupStepGuide": "点下面「复制安装引导（给 AI）」，把内容贴给任意 AI 助手（贴进 DSH 的对话也行）——它会探测这台机器的系统、DSH 版本和 profile，装好管道包、服务器和配置。",
     "setupStepRestart": "完全退出 DSH（⌘Q / 托盘退出）再打开即可。",
     "setupCopyGuide": "复制安装引导（给 AI）",
@@ -1128,9 +1142,21 @@ window.__ModuleLoader__.load({
     "setupDetectedDsh": "当前 DSH {version}",
     "setupDetectedDshUnknown": "当前 DSH 版本未检测到",
     "setupDetectedMissing": "未安装",
-    "setupDetectedStale": "版本与当前 DSH 不一致：DSH 升级后它们不会跟着升，按下面的引导装成和 DSH 相同的版本即可（不用重装语言服务器）。",
+    "setupDetectedStale": "版本与当前 DSH 不一致：DSH 升级后它们不会跟着升；语言服务器本体不用重装。",
     "setupDetectedMissingAll": "DSH 侧还没有装管道包：按下面的引导安装（语言服务器本体另算）。",
     "setupDetectedRestart": "版本已对齐，但 LSP 还没挂载：完全退出 DSH 再打开（宿主只在启动时读取）。",
+    "setupPipelineUpdate": "一键更新管道包",
+    "setupPipelineUpdating": "正在更新管道包…",
+    "setupPipelineUpdated": "已更新到 {version}，完全退出 DSH 再打开即可。",
+    "setupPipelineGuideShow": "还是需要安装语言服务？复制安装引导",
+    "setupPipelineGuideHide": "收起安装引导",
+    "setupPipelineErrorLayout": "无法识别当前 DSH 版本或 profile，请用安装引导手动处理。",
+    "setupPipelineErrorNoPackages": "当前 profile 里没有可更新的 LSP 管道包，请用安装引导安装。",
+    "setupPipelineErrorStale": "更新后版本仍是 {version}，请复制下面的命令手动执行。",
+    "setupPipelineErrorStaleGeneric": "更新后版本仍未对齐，请复制下面的命令手动执行。",
+    "setupPipelineErrorFailed": "更新失败，请复制下面的命令手动执行。",
+    "setupPipelineErrorFailedDetail": "更新失败：{detail}",
+    "setupPipelineErrorNetwork": "无法连接本机更新服务，请稍后重试。",
     "treeRevealNone": "没有打开的文件",
     "treeExpandAll": "展开全部",
     "treeCollapseAll": "收起全部",
@@ -5764,6 +5790,9 @@ html.iw-select-code .iw-code .iw-vision {
   font-size: 12px;
 }
 .iw-setup-status.failed { color: #d9822b; }
+.iw-setup-status.success { color: #2fa79a; }
+.iw-setup-pipeline { margin-bottom: 12px; }
+.iw-setup-pipeline .iw-setup-status.failed { white-space: pre-wrap; word-break: break-word; }
 .iw-setup-linkish {
   margin-top: 6px;
   padding: 0;
@@ -5795,7 +5824,33 @@ html.iw-select-code .iw-code .iw-vision {
 .iw-setup-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+/* 管道包一键更新：放在弹窗右下角，用 DSH 主按钮的实心色和前景色。 */
+.iw-btn.iw-setup-cta {
+  min-width: 132px;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #5b9dff));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.iw-btn.iw-setup-cta:hover {
+  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, #5b9dff));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+}
+.iw-btn.iw-setup-cta:active {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #5b9dff));
+}
+.iw-btn.iw-setup-cta:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 /* 使用反馈：两个入口都指向 GitHub Issue Forms，卡片本身只负责分流和说明。 */
 .iw-feedback { width: min(560px, calc(100% - 48px)); }
@@ -15870,7 +15925,18 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
       globalThis.removeEventListener('resize', close)
     }
   }, [langMenu])
+  // 管道包结果与更新状态：版本不一致时直接一键更新，不再把安装引导当主流程。
+  const [pipelineNow, setPipelineNow] = useState(pipeline)
+  const [pipelineUpdate, setPipelineUpdate] = useState({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+  const [guideFallback, setGuideFallback] = useState(false)
+  React.useEffect(() => {
+    setPipelineNow(pipeline)
+    setPipelineUpdate({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+    setGuideFallback(false)
+  }, [pipeline])
   if (open !== true) return null
+  const updatable = ideLspPipelineUpdatable(pipelineNow)
+  const aligned = ideLspPipelineAligned(pipelineNow)
   const entry = lang === '' || lang === 'java' || lang === 'other'
     ? undefined
     : IDE_LSP_SERVERS.find((item) => item.id === lang)
@@ -15911,6 +15977,33 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
       top: viewport > 0 && below + estimate > viewport ? Math.max(8, Math.round(rect.top - estimate - 4)) : below,
       left: Math.round(rect.left),
       width: Math.max(Math.round(rect.width), 280),
+    })
+  }
+  const runPipelineUpdate = () => {
+    if (pipelineUpdate.busy === true) return
+    setPipelineUpdate({ busy: true, done: false, to: '', error: '', command: '', copied: false })
+    void ideLspPipelineUpdateQuery().then((result) => {
+      if (result.ok === true) {
+        const value = result.value ?? {}
+        const to = typeof value.dsh === 'string' && value.dsh !== '' ? value.dsh : String(pipelineNow?.dsh ?? '')
+        const packages = Array.isArray(value.packages) ? value.packages : (pipelineNow?.packages ?? [])
+        setPipelineNow((previous) => ({
+          ...(previous ?? {}),
+          packages,
+          // 版本已对齐；mounted 仍是当前宿主进程的真实状态（重启后才会变）。
+          stale: false,
+        }))
+        setPipelineUpdate({ busy: false, done: true, to, error: '', command: '', copied: false })
+        return
+      }
+      setPipelineUpdate({
+        busy: false,
+        done: false,
+        to: '',
+        error: ideLspPipelineUpdateErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
     })
   }
   const chooser = h('div', { key: 'choose', className: 'iw-setup-choose' }, [
@@ -16001,6 +16094,41 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     ])
     : h('p', { key: 'note', className: 'iw-setup-note' },
       tr('setupServerNote', { server: entry?.server ?? '', license: entry?.license ?? '' }))
+  // 有已装的管道包、但版本和当前 DSH 对不上：这张卡片的主操作就是更新它们。
+  const pipelineBlock = updatable && pipelineUpdate.done !== true
+    ? h('div', { key: 'pipeline', className: 'iw-setup-pipeline' }, [
+      pipelineUpdate.error === '' ? null : h('div', {
+        key: 'error',
+        className: 'iw-setup-status failed',
+        role: 'status',
+      }, pipelineUpdate.error),
+      pipelineUpdate.command === '' ? null : h('div', { key: 'cmd', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, pipelineUpdate.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const copied = ideCopyToClipboard(pipelineUpdate.command)
+            setPipelineUpdate((previous) => ({ ...previous, copied }))
+          },
+        }, pipelineUpdate.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+      h('button', {
+        key: 'fallback',
+        type: 'button',
+        className: 'iw-setup-linkish',
+        onClick: () => setGuideFallback((previous) => !previous),
+      }, guideFallback ? tr('setupPipelineGuideHide') : tr('setupPipelineGuideShow')),
+    ])
+    : null
+  const pipelineDone = pipelineUpdate.done === true
+    ? h('div', { key: 'pipeline-done', className: 'iw-setup-status success', role: 'status' },
+      tr('setupPipelineUpdated', { version: pipelineUpdate.to }))
+    : null
+  const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)
+  // 这组管道包过期时正文不再说「先选一个主语言」——主操作已经换成一键更新。
+  const pipelineFlow = updatable || aligned || pipelineUpdate.done === true || pipelineUpdate.error !== ''
   return h('div', {
     key: 'backdrop',
     className: 'iw-setup-backdrop',
@@ -16014,16 +16142,20 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     onPointerDown: (event) => event.stopPropagation(),
   }, [
     h('div', { key: 'title', className: 'iw-setup-title' }, tr('setupTitle')),
-    h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr('setupBody'))),
-    IdeSetupDetected(pipeline, tr),
-    chooser,
-    lang === '' ? null
-      : lang === 'other'
-        ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
-        : h(React.Fragment, { key: 'guide' }, [
-          h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
-          serverNote,
-        ]),
+    h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr(pipelineFlow ? 'setupBodyPipeline' : 'setupBody'))),
+    IdeSetupDetected(pipelineNow, tr),
+    pipelineBlock,
+    pipelineDone,
+    showGuide ? chooser : null,
+    showGuide
+      ? (lang === '' ? null
+        : lang === 'other'
+          ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
+          : h(React.Fragment, { key: 'guide' }, [
+            h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
+            serverNote,
+          ]))
+      : null,
     still === true
       ? h('div', { key: 'still', className: 'iw-setup-still' }, tr('setupStill'))
       : null,
@@ -16032,7 +16164,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         key: 'check',
         type: 'button',
         className: 'iw-btn',
-        disabled: busy === true,
+        disabled: busy === true || pipelineUpdate.busy === true,
         onClick: onCheck,
       }, busy === true ? tr('setupChecking') : tr('setupRecheck')),
       h('button', {
@@ -16041,6 +16173,17 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         className: 'iw-btn',
         onClick: onClose,
       }, tr('setupClose')),
+      // 主操作固定在右下角，并用 DSH 的实心主按钮样式，避免用户漏看这一行的小按钮。
+      updatable && pipelineUpdate.done !== true
+        ? h('button', {
+          key: 'pipeline-update',
+          type: 'button',
+          className: 'iw-btn iw-setup-cta',
+          disabled: pipelineUpdate.busy === true || busy === true,
+          'aria-busy': pipelineUpdate.busy === true ? 'true' : undefined,
+          onClick: runPipelineUpdate,
+        }, pipelineUpdate.busy === true ? tr('setupPipelineUpdating') : tr('setupPipelineUpdate'))
+        : null,
     ]),
     // 菜单渲染在卡片最后（fixed 定位），后出现才压得住前面的内容。
     langMenuNode,
@@ -26067,6 +26210,89 @@ function ideLspPipelineOf(value) {
     stale: value.stale === true,
     packages,
   }
+}
+
+/**
+ * 这组管道包能不能一键对齐到当前 DSH。
+ *
+ * 只有在「已经装了管道包」且「版本与运行中的 DSH 不一致」时才走一键更新；
+ * 一个都没装（全新环境）仍交给安装引导选语言，因为那还要装语言服务器本体。
+ */
+function ideLspPipelineUpdatable(pipeline) {
+  if (pipeline === null || pipeline === undefined) return false
+  if (typeof pipeline.dsh !== 'string' || pipeline.dsh === '') return false
+  if (typeof pipeline.profile !== 'string' || pipeline.profile === '') return false
+  if (pipeline.stale !== true) return false
+  const rows = Array.isArray(pipeline.packages) ? pipeline.packages : []
+  return rows.some((row) => row.version !== '')
+}
+
+/**
+ * 已装的管道包是不是已经全部对齐到当前 DSH（必需的两个都在、没有过期版本）。
+ *
+ * 这个状态下弹窗只提示「完全退出 DSH 再打开」，不该再把语言安装引导摊出来；
+ * 可选 dsh-tool-lsp 没装不算未对齐。
+ */
+function ideLspPipelineAligned(pipeline) {
+  if (pipeline === null || pipeline === undefined) return false
+  if (typeof pipeline.dsh !== 'string' || pipeline.dsh === '') return false
+  if (pipeline.stale === true) return false
+  const rows = Array.isArray(pipeline.packages) ? pipeline.packages : []
+  const installed = rows.filter((row) => row.version !== '')
+  if (installed.length === 0) return false
+  if (rows.length < 2 || rows.slice(0, 2).some((row) => row.version === '')) return false
+  return installed.every((row) => row.version === pipeline.dsh)
+}
+
+/**
+ * 请宿主把 DSH 侧的 LSP 管道包更新到运行中的 DSH 版本。
+ *
+ * 宿主用启动器自己的 pnpm 在 profile 里装包并回读版本，失败时带回实际执行的
+ * 命令，界面可以直接复制，不再把整份安装引导塞进对话框。
+ */
+async function ideLspPipelineUpdateQuery() {
+  const base = typeof document !== 'undefined' && typeof document.baseURI === 'string'
+    ? document.baseURI
+    : 'http://dsh.internal/'
+  try {
+    const response = await fetch(new URL('dsh-ide/lsp-pipeline-update', base).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(ideSessionBody({ action: 'update' })),
+    })
+    const parsed = await response.json().catch(() => null)
+    if (parsed === null) return { ok: false, error: `http-${response.status}`, code: '', details: {}, command: '' }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: parsed.error?.message ?? parsed.error?.code ?? 'failed',
+        code: typeof parsed.error?.code === 'string' ? parsed.error.code : '',
+        details: parsed.error?.details ?? {},
+        command: typeof parsed.error?.command === 'string' ? parsed.error.command : '',
+      }
+    }
+    return { ok: true, value: parsed.value ?? {} }
+  } catch (error) {
+    void error
+    return { ok: false, error: 'network', code: 'network', details: {}, command: '' }
+  }
+}
+
+/** 管道包更新的失败文案：能按宿主失败码翻的就翻，其余用宿主原文或兜底句。 */
+function ideLspPipelineUpdateErrorText(result, tr) {
+  if (result?.code === 'lsp-pipeline-layout-missing') return tr('setupPipelineErrorLayout')
+  if (result?.code === 'lsp-pipeline-no-packages') return tr('setupPipelineErrorNoPackages')
+  if (result?.code === 'lsp-pipeline-update-stale') {
+    const expected = String(result?.details?.expected ?? '')
+    return expected === '' ? tr('setupPipelineErrorStaleGeneric') : tr('setupPipelineErrorStale', { version: expected })
+  }
+  if (result?.code === 'lsp-pipeline-update-failed') {
+    const detail = String(result?.error ?? '').trim()
+    return detail === '' ? tr('setupPipelineErrorFailed') : tr('setupPipelineErrorFailedDetail', { detail })
+  }
+  if (result?.code === 'network') return tr('setupPipelineErrorNetwork')
+  const message = String(result?.error ?? '').trim()
+  return message === '' ? tr('setupPipelineErrorFailed') : message
 }
 
 /**
