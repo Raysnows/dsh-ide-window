@@ -3682,20 +3682,62 @@ export function lspPipelineReport(ctx, argv = process.argv) {
   }
 }
 
+/** Node 与 pnpm.cjs 在某个 `dependencies` 目录下的实际位置；缺一个就不算可用。 */
+function dshRuntimeInDependencies(dependencies) {
+  if (typeof dependencies !== 'string' || dependencies === '') return null
+  const node = [
+    join(dependencies, 'node', 'bin', 'node'),
+    join(dependencies, 'node', 'bin', 'node.exe'),
+    join(dependencies, 'node', 'node.exe'),
+  ].find((candidate) => existsSync(candidate))
+  const pnpm = join(dependencies, 'pnpm', 'bin', 'pnpm.cjs')
+  if (node !== undefined && existsSync(pnpm)) return { node, pnpm }
+  return null
+}
+
 /**
- * DSH 自带运行时里的 Node 与 pnpm（按引导里的 `dsh-runtimes/<运行时>/dependencies` 布局）。
- *
- * 启动器给了 packageManager 时用不上它；这里主要给「手动重跑命令」和旧版 DSH
- * 兜底。找不到返回 null，调用方再退回 PATH 上的 pnpm。
+ * `dshRuntimeOf` 要检查的 `dependencies` 目录，按优先级排列：
+ * 1. 桌面宿主设的 `DSH_PRIMARY_RUNTIME`（当前进程真正使用的运行时）；
+ * 2. 桌面安装目录的 `resources/runtime/primary-runtime`（新桌面版把运行时放在
+ *    安装目录里，不在 `~/.dsh/dsh-runtimes` 下；从 `process.resourcesPath`、
+ *    `DSH_INSTALL_DIR` 或可执行文件位置推出来）；
+ * 3. 旧版 / CLI 安装的 `<DSH 主目录>/dsh-runtimes/<运行时>/dependencies`。
  */
-export function dshRuntimeOf(home) {
-  const base = join(String(home ?? ''), 'dsh-runtimes')
-  let entries
+function dshRuntimeDependenciesOf(home, options) {
+  const env = options?.env !== null && typeof options?.env === 'object' ? options.env : {}
+  const candidates = []
+  const add = (dependencies) => {
+    if (typeof dependencies === 'string' && dependencies !== '' && !candidates.includes(dependencies)) candidates.push(dependencies)
+  }
+  const primary = typeof env.DSH_PRIMARY_RUNTIME === 'string' ? env.DSH_PRIMARY_RUNTIME.trim() : ''
+  if (primary !== '') add(join(primary, 'dependencies'))
+
+  const resources = []
+  const resourcesPath = typeof options?.resourcesPath === 'string' ? options.resourcesPath.trim() : ''
+  if (resourcesPath !== '') resources.push(resourcesPath)
+  const installDir = typeof env.DSH_INSTALL_DIR === 'string' ? env.DSH_INSTALL_DIR.trim() : ''
+  if (installDir !== '') {
+    let dir = installDir
+    for (let depth = 0; depth < 16; depth += 1) {
+      resources.push(dir)
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  const execPath = typeof options?.execPath === 'string' ? options.execPath.trim() : ''
+  if (execPath !== '') {
+    const exeDir = dirname(execPath)
+    resources.push(join(exeDir, 'resources'))
+    resources.push(join(exeDir, '..', 'Resources'))
+  }
+  for (const root of resources) add(join(root, 'runtime', 'primary-runtime', 'dependencies'))
+
+  let entries = []
   try {
-    entries = readdirSync(base, { withFileTypes: true })
+    entries = readdirSync(join(String(home ?? ''), 'dsh-runtimes'), { withFileTypes: true })
   } catch (error) {
     void error
-    return null
   }
   const names = entries
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
@@ -3704,12 +3746,29 @@ export function dshRuntimeOf(home) {
       const priority = Number(right === 'dsh-primary-runtime') - Number(left === 'dsh-primary-runtime')
       return priority !== 0 ? priority : right.localeCompare(left)
     })
-  for (const name of names) {
-    const dependencies = join(base, name, 'dependencies')
-    const node = [join(dependencies, 'node', 'bin', 'node'), join(dependencies, 'node', 'node.exe')]
-      .find((candidate) => existsSync(candidate))
-    const pnpm = join(dependencies, 'pnpm', 'bin', 'pnpm.cjs')
-    if (node !== undefined && existsSync(pnpm)) return { node, pnpm }
+  for (const name of names) add(join(String(home ?? ''), 'dsh-runtimes', name, 'dependencies'))
+  return candidates
+}
+
+/**
+ * DSH 自带运行时里的 Node 与 pnpm.cjs。桌面版把它们放在安装目录的
+ * `resources/runtime/primary-runtime/dependencies` 下；旧版 / CLI 放在
+ * `<DSH 主目录>/dsh-runtimes/<运行时>/dependencies`，两种都认。
+ *
+ * `options` 只给测试注入环境和路径用，正常运行不传。找不到返回 null，调用方
+ * 再退回 PATH 上的 pnpm。
+ */
+export function dshRuntimeOf(home, options = {}) {
+  const env = options?.env !== null && typeof options?.env === 'object' ? options.env : (process.env ?? {})
+  const resourcesPath = typeof options?.resourcesPath === 'string'
+    ? options.resourcesPath
+    : (typeof process.resourcesPath === 'string' ? process.resourcesPath : '')
+  const execPath = typeof options?.execPath === 'string'
+    ? options.execPath
+    : (typeof process.execPath === 'string' ? process.execPath : '')
+  for (const dependencies of dshRuntimeDependenciesOf(home, { env, resourcesPath, execPath })) {
+    const runtime = dshRuntimeInDependencies(dependencies)
+    if (runtime !== null) return runtime
   }
   return null
 }
@@ -3728,8 +3787,8 @@ export function lspPipelineTargetsOf(report, options = {}) {
 }
 
 /** 失败时贴给用户手动重跑的命令：优先 DSH 自带的 Node + pnpm.cjs。 */
-function lspPipelineManualLineOf(home, addArgs, managed, platformImpl = platform) {
-  const runtime = dshRuntimeOf(home)
+function lspPipelineManualLineOf(home, addArgs, managed, platformImpl = platform, runtimeOptions = undefined) {
+  const runtime = dshRuntimeOf(home, runtimeOptions)
   if (runtime !== null) return shellCommandLine(runtime.node, [runtime.pnpm, ...addArgs])
   const command = managed !== undefined ? managed.command : platform.pnpmCommand
   const args = managed !== undefined ? [...managed.args, ...addArgs] : addArgs
@@ -3744,9 +3803,10 @@ function lspPipelineManualLineOf(home, addArgs, managed, platformImpl = platform
  *
  * 优先用启动器的 packageManager（与 DSH 插件管理器的 pnpm 完全同一条路径：
  * 桌面版是 Electron 可执行文件 + 自带 pnpm，并带它要求的 env）；没有才用
- * `<DSH 主目录>/dsh-runtimes` 里的 Node + pnpm.cjs；最后才退回 PATH 的 pnpm。
+ * DSH 自带运行时（桌面安装目录的 `resources/runtime/primary-runtime` 或
+ * `<DSH 主目录>/dsh-runtimes`）里的 Node + pnpm.cjs；最后才退回 PATH 的 pnpm。
  */
-export function lspPipelineAddCommandOf(profileContext, home, specs, platformImpl = platform) {
+export function lspPipelineAddCommandOf(profileContext, home, specs, platformImpl = platform, runtimeOptions = undefined) {
   const addArgs = ['add', '--save-exact', ...specs]
   const manager = profileContext?.packageManager
   const hasManager = manager !== null && typeof manager === 'object'
@@ -3759,10 +3819,10 @@ export function lspPipelineAddCommandOf(profileContext, home, specs, platformImp
       args: [...managed.args, ...addArgs],
       env: manager.env !== null && typeof manager.env === 'object' ? { ...manager.env } : {},
       shell: platformImpl.needsShell(managed.command),
-      line: lspPipelineManualLineOf(home, addArgs, managed, platformImpl),
+      line: lspPipelineManualLineOf(home, addArgs, managed, platformImpl, runtimeOptions),
     }
   }
-  const runtime = dshRuntimeOf(home)
+  const runtime = dshRuntimeOf(home, runtimeOptions)
   if (runtime !== null) {
     const args = [runtime.pnpm, ...addArgs]
     return {

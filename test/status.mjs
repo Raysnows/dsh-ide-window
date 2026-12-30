@@ -214,6 +214,7 @@ const nul = (fields) => fields.map((field) => `${field}\0`).join('')
   check(targetsOf({ '@deepseek-ai/dsh-lsp': '0.4.0-rc.1', '@deepseek-ai/dsh-tool-lsp': '0.4.0-rc.1' }).includes('@deepseek-ai/dsh-tool-lsp'),
     'pipeline update: an installed optional package is aligned too')
 
+  const isolated = { env: {}, resourcesPath: '', execPath: '' }
   const runtimeHome = join(stage, 'runtime-home')
   const primaryPnpm = join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs')
   const primaryNode = join(runtimeHome, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', 'bin', 'node')
@@ -226,17 +227,53 @@ const nul = (fields) => fields.map((field) => `${field}\0`).join('')
   mkdirSync(join(olderRuntime, 'pnpm', 'bin'), { recursive: true })
   writeFileSync(join(olderRuntime, 'node', 'bin', 'node'), '')
   writeFileSync(join(olderRuntime, 'pnpm', 'bin', 'pnpm.cjs'), '')
-  const runtime = dshRuntimeOf(runtimeHome)
+  const runtime = dshRuntimeOf(runtimeHome, isolated)
   check(runtime?.node === primaryNode && runtime?.pnpm === primaryPnpm,
     'runtime: the primary runtime is preferred over other dsh-runtimes directories', JSON.stringify(runtime))
-  check(dshRuntimeOf(join(stage, 'no-runtimes')) === null, 'runtime: a home without dsh-runtimes yields null')
+  check(dshRuntimeOf(join(stage, 'no-runtimes'), isolated) === null, 'runtime: a home without dsh-runtimes yields null')
   const windowsHome = join(stage, 'windows-home')
   mkdirSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'node'), { recursive: true })
   mkdirSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'pnpm', 'bin'), { recursive: true })
   writeFileSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'node', 'node.exe'), '')
   writeFileSync(join(windowsHome, 'dsh-runtimes', 'win-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'), '')
-  check(dshRuntimeOf(windowsHome)?.node.endsWith('node.exe'), 'runtime: the Windows node.exe layout is found too',
-    String(dshRuntimeOf(windowsHome)?.node))
+  check(dshRuntimeOf(windowsHome, isolated)?.node.endsWith('node.exe'), 'runtime: the Windows node.exe layout is found too',
+    String(dshRuntimeOf(windowsHome, isolated)?.node))
+
+  // DSH 0.4 桌面版把原生运行时放在安装目录的 resources/runtime/primary-runtime
+  // （不在 ~/.dsh/dsh-runtimes 下），Windows 的 node.exe 还在 node/bin 里。
+  const desktopResources = join(stage, 'desktop', 'resources')
+  const desktopPrimary = join(desktopResources, 'runtime', 'primary-runtime')
+  const desktopNode = join(desktopPrimary, 'dependencies', 'node', 'bin', 'node.exe')
+  const desktopPnpm = join(desktopPrimary, 'dependencies', 'pnpm', 'bin', 'pnpm.cjs')
+  mkdirSync(join(desktopPrimary, 'dependencies', 'node', 'bin'), { recursive: true })
+  mkdirSync(join(desktopPrimary, 'dependencies', 'pnpm', 'bin'), { recursive: true })
+  writeFileSync(desktopNode, '')
+  writeFileSync(desktopPnpm, '')
+  const desktopHome = join(stage, 'desktop-home')
+  const fromPrimary = dshRuntimeOf(desktopHome, {
+    ...isolated,
+    env: { DSH_PRIMARY_RUNTIME: desktopPrimary },
+  })
+  check(fromPrimary?.node === desktopNode && fromPrimary?.pnpm === desktopPnpm,
+    'runtime: the desktop launcher runtime (DSH_PRIMARY_RUNTIME) is used', JSON.stringify(fromPrimary))
+  const fromInstallDir = dshRuntimeOf(desktopHome, {
+    ...isolated,
+    env: { DSH_INSTALL_DIR: join(desktopResources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh') },
+  })
+  check(fromInstallDir?.node === desktopNode && fromInstallDir?.pnpm === desktopPnpm,
+    'runtime: the desktop resources runtime is found from DSH_INSTALL_DIR on Windows', JSON.stringify(fromInstallDir))
+  const fromResourcesPath = dshRuntimeOf(desktopHome, {
+    ...isolated,
+    resourcesPath: desktopResources,
+  })
+  check(fromResourcesPath?.node === desktopNode && fromResourcesPath?.pnpm === desktopPnpm,
+    'runtime: process.resourcesPath also locates the desktop runtime', JSON.stringify(fromResourcesPath))
+  const fromExecutable = dshRuntimeOf(desktopHome, {
+    ...isolated,
+    execPath: join(stage, 'desktop', 'DeepSeek Harness.exe'),
+  })
+  check(fromExecutable?.node === desktopNode && fromExecutable?.pnpm === desktopPnpm,
+    'runtime: the resources directory beside the Windows executable is a fallback', JSON.stringify(fromExecutable))
 
   const spec = '@deepseek-ai/dsh-lsp@0.4.1-alpha.1'
   const managed = lspPipelineAddCommandOf({
@@ -245,17 +282,25 @@ const nul = (fields) => fields.map((field) => `${field}\0`).join('')
       args: ['--expose-internals', '/fake/pnpm.cjs'],
       env: { ELECTRON_RUN_AS_NODE: '1' },
     },
-  }, join(stage, 'no-runtimes'), [spec])
+  }, join(stage, 'no-runtimes'), [spec], platform, isolated)
   check(managed.command === '/fake/electron' && managed.args.slice(-3).join(' ') === `add --save-exact ${spec}`,
     'pipeline command: the launcher packageManager is used with pnpm add --save-exact', managed.args.join(' '))
   check(managed.env.ELECTRON_RUN_AS_NODE === '1' && managed.shell === false,
     'pipeline command: the launcher environment travels with the install', JSON.stringify(managed.env))
   check(managed.line.includes('add --save-exact') && managed.line.includes(spec),
     'pipeline command: the copyable line contains the real pnpm arguments', managed.line)
-  const bundled = lspPipelineAddCommandOf(undefined, runtimeHome, [spec])
+  const bundled = lspPipelineAddCommandOf(undefined, runtimeHome, [spec], platform, isolated)
   check(bundled.command === primaryNode && bundled.args[0] === primaryPnpm,
     'pipeline command: without a launcher packageManager the bundled node + pnpm.cjs are used', JSON.stringify(bundled.args))
-  const fromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec])
+  const desktopBundled = lspPipelineAddCommandOf(undefined, desktopHome, [spec], windowsPlatform, {
+    env: { DSH_INSTALL_DIR: join(desktopResources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh') },
+    resourcesPath: '',
+    execPath: '',
+  })
+  check(desktopBundled.command === desktopNode && desktopBundled.args[0] === desktopPnpm,
+    'pipeline command: the Windows desktop resources runtime is usable without a launcher packageManager',
+    JSON.stringify(desktopBundled))
+  const fromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec], platform, isolated)
   check(fromPath.command === platform.pnpmCommand && fromPath.args[0] === 'add',
     'pipeline command: without any runtime the PATH pnpm is the last resort', fromPath.command)
   // Windows 桌面端：启动器命令是 .exe（无需 shell），没有启动器时 pnpm.cmd 必须走 shell；
@@ -266,15 +311,15 @@ const nul = (fields) => fields.map((field) => `${field}\0`).join('')
       args: ['--expose-internals', 'C:\\Users\\John Doe\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\pnpm\\bin\\pnpm.cjs'],
       env: { ELECTRON_RUN_AS_NODE: '1' },
     },
-  }, join(stage, 'no-runtimes'), [spec], windowsPlatform)
+  }, join(stage, 'no-runtimes'), [spec], windowsPlatform, isolated)
   check(winManaged.shell === false && winManaged.command.endsWith('DeepSeek Harness.exe'),
     'windows: the launcher Electron executable is spawned directly with its env', winManaged.command)
   check(winManaged.line.startsWith("$env:ELECTRON_RUN_AS_NODE='1'; "),
     'windows: a manual retry without a bundled runtime uses PowerShell env syntax', winManaged.line)
-  const winBundled = lspPipelineAddCommandOf(undefined, windowsHome, [spec], windowsPlatform)
+  const winBundled = lspPipelineAddCommandOf(undefined, windowsHome, [spec], windowsPlatform, isolated)
   check(winBundled.command.endsWith('node.exe') && winBundled.shell === false && winBundled.line.includes('pnpm.cjs'),
     'windows: the bundled runtime uses node.exe with pnpm.cjs and no shell', winBundled.line)
-  const winFromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec], windowsPlatform)
+  const winFromPath = lspPipelineAddCommandOf(undefined, join(stage, 'no-runtimes'), [spec], windowsPlatform, isolated)
   check(winFromPath.command === 'pnpm.cmd' && winFromPath.shell === true,
     'windows: the PATH fallback is pnpm.cmd and opts into shell spawning', JSON.stringify({ command: winFromPath.command, shell: winFromPath.shell }))
   check(shellArgv(winFromPath.command, winFromPath.args, true).every((value) => value.startsWith('"') && value.endsWith('"')),
@@ -532,15 +577,16 @@ check(relativize('C:\\ws', 'D:\\other\\A.java', windowsPlatform) === 'D:\\other\
 
   const javaConfigs = lspSetupServerConfigsOf('java', { 'dsh-lsp-java': '/opt/dsh-lsp/node_modules/dsh-lsp-java' }, '/dsh/runtime/node', {})
   check(javaConfigs.java.command === '/dsh/runtime/node'
-    && javaConfigs.java.args.join('|') === '/opt/dsh-lsp/node_modules/dsh-lsp-java/bin/dsh-lsp-java.mjs|--stdio'
+    && platform.toPosix(javaConfigs.java.args[0]) === '/opt/dsh-lsp/node_modules/dsh-lsp-java/bin/dsh-lsp-java.mjs'
+    && javaConfigs.java.args[1] === '--stdio'
     && javaConfigs.java.extensionToLanguage['.java'] === 'java',
   'one-click install: the Java server config points the bundled node at the installed entry', JSON.stringify(javaConfigs))
   const tsConfigs = lspSetupServerConfigsOf('typescript', {
     typescript: '/opt/dsh-lsp/node_modules/typescript',
     'typescript-language-server': '/opt/dsh-lsp/node_modules/typescript-language-server',
   }, '/dsh/runtime/node', {})
-  check(tsConfigs.typescript.args[0] === '/opt/dsh-lsp/node_modules/typescript-language-server/lib/cli.mjs'
-    && tsConfigs.typescript.initializationOptions?.tsserver?.path === '/opt/dsh-lsp/node_modules/typescript/lib/tsserver.js'
+  check(platform.toPosix(tsConfigs.typescript.args[0]) === '/opt/dsh-lsp/node_modules/typescript-language-server/lib/cli.mjs'
+    && platform.toPosix(tsConfigs.typescript.initializationOptions?.tsserver?.path ?? '') === '/opt/dsh-lsp/node_modules/typescript/lib/tsserver.js'
     && tsConfigs.typescript.extensionToLanguage['.tsx'] === 'typescriptreact',
   'one-click install: TypeScript pins the tsserver path and the language map', JSON.stringify(tsConfigs))
   const dataConfigs = lspSetupServerConfigsOf('data', { 'vscode-langservers-extracted': '/opt/dsh-lsp/node_modules/vscode-langservers-extracted' }, '/dsh/runtime/node', {})
