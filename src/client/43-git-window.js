@@ -171,7 +171,7 @@ function IdeGitFileStatus({ status }) {
 }
 
 /** 底部 Git 窗口。 */
-function IdeGitWindow({ store, state, tr, detached }) {
+function IdeGitWindow({ store, state, tr, detached, onClose }) {
   // 脱离成浮窗时高度由外层容器给（可拖右下角缩放），停靠时才是固定的像素高度。
   const floating = detached === true
   const root = state.rootPath
@@ -594,7 +594,10 @@ function IdeGitWindow({ store, state, tr, detached }) {
         className: 'iw-gw-icon',
         ...ideShortcutTipAttributes(tr('gitWindowClose'), 'git-window', state, tr),
         'aria-label': tr('gitWindowClose'),
-        onClick: () => store.setGitWindowOpen(false),
+        onClick: () => {
+          if (typeof onClose === 'function') onClose()
+          else store.setGitWindowOpen(false)
+        },
       }, h(IdeCloseIcon, { size: 11 })),
     ]),
     h('div', {
@@ -719,11 +722,11 @@ function IdeGitWindow({ store, state, tr, detached }) {
 }
 
 /** 工具栏和快捷键共用的 Git 窗口开关。 */
-function IdeGitWindowSlot({ store, state, tr }) {
+function IdeGitWindowSlot({ store, state, tr, onCloseGitWindow }) {
   if (state.gitWindowOpen !== true || state.rootPath === '') return null
   // 固定到窗口底部时由 shell 层的 IdeGitWindowOverlay 渲染，这里不再占位置。
   if (state.gitWindowDetached === true) return null
-  return h(IdeGitWindow, { store, state, tr })
+  return h(IdeGitWindow, { store, state, tr, onClose: onCloseGitWindow })
 }
 
 /**

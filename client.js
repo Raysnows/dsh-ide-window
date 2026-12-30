@@ -1969,6 +1969,26 @@ html[data-windows-titlebar] .iw-root .iw-back-chat {
   top: calc((var(--dsh-frame-top-clearance, 0px) - 28px) / 2);
   left: 8px;
 }
+/* 右侧栏里的代码工作区：栏内没有窗口标题条，工具栏在窄栏里允许横向滚动。 */
+.iw-root--sidebar {
+  width: 100%;
+  min-width: 0;
+  padding-top: 0;
+}
+.iw-root--sidebar .iw-toolbar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.iw-root--sidebar .iw-toolbar > * {
+  flex: 0 0 auto;
+}
+html[data-platform='darwin'] .iw-root--sidebar .iw-back-chat,
+html[data-windows-titlebar] .iw-root--sidebar .iw-back-chat {
+  position: static;
+  top: auto;
+  left: auto;
+}
 .iw-project {
   position: relative;
   display: flex;
@@ -10009,6 +10029,15 @@ function ideCreateStore(refs) {
      * Empty means "follow the Session", which is the default.
      */
     treeVisible: prefs.treeVisible !== false,
+    /**
+     * 右侧栏版代码工作区自己的目录树 / Git 窗口开关。
+     * 和中栏的 `treeVisible` / `gitWindowOpen` 分开：侧边栏打开时默认都收起，
+     * 用户临时展开不会改掉中栏工作区的布局偏好。
+     */
+    sidebarTreeVisible: false,
+    sidebarGitWindowOpen: false,
+    /** 当前挂载着的右侧栏代码工作区数量（切走或关闭时减回去）。 */
+    sidebarViews: 0,
     treeWidth: ideClamp(Number(prefs.treeWidth) || 300, 190, 560),
     filter: '',
     /** Whether the Search Everywhere palette is open. */
@@ -11244,6 +11273,39 @@ function ideCreateStore(refs) {
     patch({ treeVisible: visible })
   }
 
+  /** 右侧栏代码工作区的目录树开关（不持久化，也不动中栏的偏好）。 */
+  function setSidebarTreeVisible(visible) {
+    const next = visible === true
+    if (state.sidebarTreeVisible === next) return
+    patch({ sidebarTreeVisible: next })
+  }
+
+  /** 右侧栏代码工作区的 Git 窗口开关（默认收起，不持久化）。 */
+  function setSidebarGitWindowOpen(open) {
+    const next = open === true
+    if (state.sidebarGitWindowOpen === next) return
+    patch({ sidebarGitWindowOpen: next })
+  }
+
+  /** 开关右侧栏代码工作区的 Git 窗口。 */
+  function toggleSidebarGitWindow() {
+    patch({ sidebarGitWindowOpen: state.sidebarGitWindowOpen !== true })
+  }
+
+  /** 右侧栏代码工作区挂载：默认收起目录树与 Git 窗口。 */
+  function enterSidebarView() {
+    patch({
+      sidebarViews: (Number(state.sidebarViews) || 0) + 1,
+      sidebarTreeVisible: false,
+      sidebarGitWindowOpen: false,
+    })
+  }
+
+  /** 右侧栏代码工作区卸载。 */
+  function leaveSidebarView() {
+    patch({ sidebarViews: Math.max(0, (Number(state.sidebarViews) || 0) - 1) })
+  }
+
   /** Resize the tree column. */
   function setTreeWidth(width, persist = true) {
     const next = ideClamp(Math.round(width), 190, 560)
@@ -11763,6 +11825,11 @@ function ideCreateStore(refs) {
     closeAllTabs,
     activateTab,
     setTreeVisible,
+    setSidebarTreeVisible,
+    setSidebarGitWindowOpen,
+    toggleSidebarGitWindow,
+    enterSidebarView,
+    leaveSidebarView,
     setTreeWidth,
     setFilter,
     searchFiles,
@@ -15799,7 +15866,8 @@ function IdeProjectMenu({ store, state, projects, tr, onSelectProject }) {
 }
 
 /** The toolbar. */
-function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSidebar, onBackToChat, onOpenFeedback }) {
+function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSidebar, onBackToChat, onOpenFeedback, treeOpen, onToggleTree }) {
+  const treeShown = typeof treeOpen === 'boolean' ? treeOpen : state.treeVisible
   return h('div', { className: 'iw-toolbar' }, [
     h('button', {
       key: 'back-chat',
@@ -15831,9 +15899,12 @@ function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSideb
     h('div', { key: 'gap', className: 'iw-spacer' }),
     h(IdeToolButton, {
       key: 'tree',
-      title: state.treeVisible ? tr('hideFiles') : tr('showFiles'),
-      on: state.treeVisible,
-      onClick: () => store.setTreeVisible(!state.treeVisible),
+      title: treeShown ? tr('hideFiles') : tr('showFiles'),
+      on: treeShown,
+      onClick: () => {
+        if (typeof onToggleTree === 'function') onToggleTree()
+        else store.setTreeVisible(!state.treeVisible)
+      },
     }, h(IdeTreeIcon, { size: 15 })),
     h(IdeToolButton, {
       key: 'live',
@@ -16379,9 +16450,12 @@ function IdeFeedbackDialog({ tr, open, onClose }) {
 /** How many times the panel body has rendered; a probe can read it. */
 let idePanelRenders = 0
 
-function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter, useSessions, useWorkspaces, navigate, paletteActions, onReferenceToChat }) {
+function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter, useSessions, useWorkspaces, navigate, paletteActions, onReferenceToChat, surface }) {
   const tr = ideTranslateOf({ t, translate })
   const actions = paletteActions ?? []
+  // 右侧栏版：同一套代码页组件，但不接管中栏、不收起左导航，目录树与 Git
+  // 窗口有自己独立的开关（默认收起）。
+  const sidebar = surface === 'sidebar'
 
   // 所有弹层共用一套拖动：手柄在标题栏上，面板挂载时装一次、卸载时摘掉。
   useEffect(() => ideAttachDialogDrag(), [])
@@ -16430,7 +16504,8 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
       if (found.ok === true && found.mavenRepo !== '') store.setMavenRepoDetected(found.mavenRepo, found.mavenRepoExists === true)
       if (found.ok === true && found.lspPipeline !== undefined) setSetupPipeline(found.lspPipeline)
       if (cancelled || found.ok !== true || found.lsp === true) return
-      if (!ideSetupDismissed) setSetupOpen(true)
+      // 侧栏版只展示代码页：语言服务引导只在中栏工作区自动弹出，别盖住侧栏。
+      if (!ideSetupDismissed && !sidebar) setSetupOpen(true)
     })
     return () => { cancelled = true }
   }, [])
@@ -16457,6 +16532,11 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   idePanelRenders += 1
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
   const tab = state.tabs.find((entry) => entry.path === state.activePath)
+  const treeOpen = sidebar ? state.sidebarTreeVisible === true : state.treeVisible === true
+  const toggleTree = () => {
+    if (sidebar) store.setSidebarTreeVisible(!treeOpen)
+    else store.setTreeVisible(!state.treeVisible)
+  }
 
   // Second resolver: the panel asks the same two snapshots the tracker uses, so
   // a tracker that missed its pass cannot leave the panel blank. Both writers
@@ -16642,8 +16722,12 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   const codeLineHeight = Number.isFinite(state.codeLineHeight) ? state.codeLineHeight : IDE_CODE_LINE_HEIGHT_DEFAULT
   const codeFontFamily = typeof state.codeFontFamily === 'string' ? state.codeFontFamily : ''
   const treeSize = Number.isFinite(state.treeFontSize) ? state.treeFontSize : 14.5
+  // 侧栏版使用自己的 Git 窗口开关：默认收起，关闭按钮也只关侧栏这一页。
+  const gitWindowState = sidebar
+    ? { ...state, gitWindowOpen: state.sidebarGitWindowOpen === true }
+    : state
   return h('div', {
-    className: 'iw-root',
+    className: sidebar ? 'iw-root iw-root--sidebar' : 'iw-root',
     // The shared palette attribute: the theme stylesheet targets this, so any
     // plugin that sets it on its own root gets the same colours.
     'data-dsh-theme': ideIsThemeId(state.theme) ? state.theme : undefined,
@@ -16657,7 +16741,7 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
     },
   }, [
     h(IdeStyles, { key: 'style' }),
-    h(IdeToolbar, { key: 'toolbar', store, state, tr, projects, onSelectProject: selectProject, onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true) }),
+    h(IdeToolbar, { key: 'toolbar', store, state, tr, projects, onSelectProject: selectProject, onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true), treeOpen, onToggleTree: toggleTree }),
     h('div', { key: 'toasts', className: 'iw-toast-layer', 'aria-live': 'polite' }, notice),
     state.themeMenu === true
       ? h(IdeThemePopup, { key: 'themepopup', store, themeId: ideIsThemeId(state.theme) ? state.theme : '', tr })
@@ -16723,8 +16807,8 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
     }),
     h('div', { key: 'workarea', className: 'iw-workarea' }, [
       h('div', { key: 'body', className: 'iw-body' }, [
-        state.treeVisible ? h(IdeTree, { key: 'tree', store, state, tr }) : null,
-        state.treeVisible ? h(IdeResizer, { key: 'resize', store, state, tr }) : null,
+        treeOpen ? h(IdeTree, { key: 'tree', store, state, tr }) : null,
+        treeOpen ? h(IdeResizer, { key: 'resize', store, state, tr }) : null,
         h('div', { key: 'editor', className: 'iw-editor' }, [
           h(IdeTabStrip, { key: 'tabs', store, state, tr, onBackToChat }),
           tab === undefined
@@ -16737,7 +16821,13 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
           content,
         ]),
       ]),
-      h(IdeGitWindowSlot, { key: 'gitwindow', store, state, tr }),
+      h(IdeGitWindowSlot, {
+        key: 'gitwindow',
+        store,
+        state: gitWindowState,
+        tr,
+        onCloseGitWindow: sidebar ? () => store.setSidebarGitWindowOpen(false) : undefined,
+      }),
     ]),
     h(IdeStatusBar, { key: 'status', store, state, tab, tr }),
     state.paletteOpen
@@ -19814,7 +19904,7 @@ function IdeGitFileStatus({ status }) {
 }
 
 /** 底部 Git 窗口。 */
-function IdeGitWindow({ store, state, tr, detached }) {
+function IdeGitWindow({ store, state, tr, detached, onClose }) {
   // 脱离成浮窗时高度由外层容器给（可拖右下角缩放），停靠时才是固定的像素高度。
   const floating = detached === true
   const root = state.rootPath
@@ -20237,7 +20327,10 @@ function IdeGitWindow({ store, state, tr, detached }) {
         className: 'iw-gw-icon',
         ...ideShortcutTipAttributes(tr('gitWindowClose'), 'git-window', state, tr),
         'aria-label': tr('gitWindowClose'),
-        onClick: () => store.setGitWindowOpen(false),
+        onClick: () => {
+          if (typeof onClose === 'function') onClose()
+          else store.setGitWindowOpen(false)
+        },
       }, h(IdeCloseIcon, { size: 11 })),
     ]),
     h('div', {
@@ -20362,11 +20455,11 @@ function IdeGitWindow({ store, state, tr, detached }) {
 }
 
 /** 工具栏和快捷键共用的 Git 窗口开关。 */
-function IdeGitWindowSlot({ store, state, tr }) {
+function IdeGitWindowSlot({ store, state, tr, onCloseGitWindow }) {
   if (state.gitWindowOpen !== true || state.rootPath === '') return null
   // 固定到窗口底部时由 shell 层的 IdeGitWindowOverlay 渲染，这里不再占位置。
   if (state.gitWindowDetached === true) return null
-  return h(IdeGitWindow, { store, state, tr })
+  return h(IdeGitWindow, { store, state, tr, onClose: onCloseGitWindow })
 }
 
 /**
@@ -22973,6 +23066,83 @@ function IdeFileJump(props) {
   }, [address, revision, tabId, jump, navigation])
 
   return null
+}
+
+// ---- 61-sidebar-workspace.js ---------------------------------------------
+/**
+ * 右侧栏里的代码工作区。
+ *
+ * 从中栏工作区独立出来的一页：复用同一份 store、标签页和代码视图，
+ * 但不接管中栏、不收起 DSH 左侧导航，也不显示悬浮卡。侧栏打开时默认
+ * 收起目录树与 Git 窗口，只展示代码页本身；两者仍可在侧栏里手动展开。
+ */
+
+/** 右侧栏代码工作区标签的实现标识（同时是主体槽位的 key）。 */
+const IDE_SIDEBAR_WORKSPACE_ID = 'dsh-ide-window:workspace'
+
+/** 右侧栏代码工作区的页面 kind。 */
+const IDE_SIDEBAR_WORKSPACE_KIND = 'dsh-ide-window-workspace'
+
+/**
+ * 打开文件后落到它的第一处改动。
+ *
+ * 和文件卡片的跳转共用：卡片只带路径，改动从哪一行开始由 /dsh-ide/diff 回答；
+ * 回答晚于打开时，只在用户仍停在这个文件上才滚过去。
+ */
+async function ideRevealFirstChange(store, path) {
+  const answer = await ideDiffQuery(
+    store.getState().rootPath,
+    path,
+    undefined,
+    { historyFallback: true },
+  ).catch(() => undefined)
+  if (answer === undefined || answer.ok !== true) return
+  const line = ideFirstChangedLine(answer.hunks)
+  if (line <= 0) return
+  if (store.getState().activePath !== path) return
+  store.openAt(path, line)
+}
+
+/**
+ * 右侧栏代码工作区的主体。
+ *
+ * 每次从会话打开文件都走 `openTab(..., { params: { path, line } })`：页面标签
+ * 按 kind 去重，`navigation.revision` 变化就是一次新的跳转，主体据此调用
+ * `store.openAt`。首次挂载也读一次参数，所以后台恢复的标签不会丢掉落点。
+ */
+function IdeSidebarWorkspace(props) {
+  const store = props.store
+  const readInfo = typeof props?.useTabInfo === 'function'
+    ? props.useTabInfo
+    : (typeof props?.tabInfo === 'function' ? props.tabInfo : () => undefined)
+  const info = readInfo()
+  const navigation = info?.tab?.navigation
+  const params = navigation?.params ?? {}
+  const path = typeof params.path === 'string' ? params.path : ''
+  const line = typeof params.line === 'number' && Number.isFinite(params.line) && params.line > 0
+    ? Math.floor(params.line)
+    : undefined
+  const revision = typeof navigation?.revision === 'number' ? navigation.revision : 0
+  const revealChange = params.revealChange === true
+
+  // 侧栏页的挂载 / 卸载决定它是否是当前可见的工作区；默认收起目录树和 Git 窗口。
+  useEffect(() => {
+    if (typeof store.enterSidebarView !== 'function') return undefined
+    store.enterSidebarView()
+    return () => {
+      if (typeof store.leaveSidebarView === 'function') store.leaveSidebarView()
+    }
+  }, [store])
+
+  // 一次 openTab 对应一次 revision：按参数打开文件。
+  useEffect(() => {
+    if (path === '' || typeof store.openAt !== 'function') return
+    if (store.openAt(path, line) !== true) return
+    store.setNotice('')
+    if (revealChange) void ideRevealFirstChange(store, path)
+  }, [store, path, line, revision, revealChange])
+
+  return h(IdePanel, { ...props, surface: 'sidebar', onEnter: undefined })
 }
 
 // ---- 65-lsp.js -----------------------------------------------------------
@@ -33979,7 +34149,11 @@ function apply(ctx) {
   }
 
   const paletteActions = [
-    { id: 'tree', labelKey: 'paletteActionTree', run: () => store.setTreeVisible(!store.getState().treeVisible) },
+    { id: 'tree', labelKey: 'paletteActionTree', run: () => {
+      const look = store.getState()
+      if (!immersive && (Number(look.sidebarViews) || 0) > 0) store.setSidebarTreeVisible(look.sidebarTreeVisible !== true)
+      else store.setTreeVisible(!look.treeVisible)
+    } },
     { id: 'refresh', labelKey: 'paletteActionRefresh', run: () => store.refreshAll() },
     { id: 'jump', labelKey: 'paletteActionJump', run: () => store.setJumpEnabled(!store.getState().jumpEnabled) },
     { id: 'closeTabs', labelKey: 'paletteActionCloseTabs', run: () => store.closeAllTabs() },
@@ -34114,6 +34288,8 @@ function apply(ctx) {
       selectPanel,
       backToChat,
       openPanel,
+      openSidebarWorkspace,
+      jumpFromAddress,
       store,
       diagnostics: () => ideLogSnapshot(),
       copyDiagnostics: () => exportDiagnostics(),
@@ -34265,6 +34441,40 @@ function apply(ctx) {
     store.setGitWindowOpen(store.getState().gitWindowDefault)
     selectPanel(IDE_PANEL_ID)
   }
+
+  /**
+   * 在右侧栏打开代码工作区并跳到指定文件。
+   *
+   * 页面标签按 kind 去重：再次调用只更新导航参数与 revision，侧栏主体据此切换
+   * 文件。服务缺失或调用失败时退回原来的中栏行为，不让点击变成没反应。
+   *
+   * @returns `'sidebar'`、`'main'`（回退成功）或 `''`（路径不在工作区里）。
+   */
+  function openSidebarWorkspace(path, options = {}) {
+    if (typeof path !== 'string' || path === '') return ''
+    const relative = ideRelativeTo(store.getState().rootPath, path)
+    if (relative === null || relative === '') return ''
+    const line = typeof options.line === 'number' && Number.isFinite(options.line) && options.line > 0
+      ? Math.floor(options.line)
+      : undefined
+    const params = { path, revealChange: options.revealChange === true }
+    if (line !== undefined) params.line = line
+    const sidebar = refs.sidebarRight.current
+    if (sidebar !== undefined && typeof sidebar.openTab === 'function') {
+      try {
+        sidebar.openTab(IDE_SIDEBAR_WORKSPACE_KIND, { params })
+        workspaceUsed = true
+        return 'sidebar'
+      } catch (error) {
+        ideLogRecord('warn', 'nav', 'sidebar workspace open failed', String(error?.message ?? error))
+      }
+    }
+    if (store.openAt(path, line) !== true) return ''
+    store.setNotice('')
+    workspaceUsed = true
+    selectPanel(IDE_PANEL_ID)
+    return 'main'
+  }
   /**
    * A file address was opened somewhere in the shell; jump the workspace there.
    *
@@ -34280,9 +34490,9 @@ function apply(ctx) {
   function jumpFromAddress(tabId, address, params) {
     const parsed = ideParseFileAddress(address)
     const line = typeof params?.line === 'number' && Number.isFinite(params.line) ? params.line : undefined
-    const opened = parsed === undefined || parsed.path === ''
-      ? false
-      : store.openAt(parsed.path, line)
+    const surface = parsed === undefined || parsed.path === ''
+      ? ''
+      : openSidebarWorkspace(parsed.path, { line })
     if (typeof tabId === 'string') {
       try {
         refs.sidebarRight.current?.close(tabId)
@@ -34290,9 +34500,8 @@ function apply(ctx) {
         void error
       }
     }
-    if (opened) {
+    if (surface !== '') {
       store.setNotice('')
-      selectPanel(IDE_PANEL_ID)
       return
     }
     store.setNotice(translate('jumpFailed'))
@@ -34318,28 +34527,14 @@ function apply(ctx) {
    */
   ctx.effect(() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
-    // 「已编辑」卡片只带路径；打开后要求 git 给出这块改动从哪一行开始，
-    // 落到被编辑的代码上，而不是永远停在文件开头（用户实测）。
-    const revealFirstChange = async (path) => {
-      const answer = await ideDiffQuery(
-        store.getState().rootPath,
-        path,
-        undefined,
-        { historyFallback: true },
-      ).catch(() => undefined)
-      if (answer === undefined || answer.ok !== true) return
-      const line = ideFirstChangedLine(answer.hunks)
-      if (line <= 0) return
-      // 用户可能已经切到别处了：只在还停在这个文件上时才滚过去。
-      if (store.getState().activePath !== path) return
-      store.openAt(path, line)
-    }
     const openInWorkspace = (path) => {
       if (path === '') return false
-      if (!store.openAt(path, undefined)) return false
+      // 从会话卡片进来时在右侧栏打开代码工作区，不再把中栏从对话抢走。
+      const surface = openSidebarWorkspace(path, { revealChange: true })
+      if (surface === '') return false
       store.setNotice('')
-      selectPanel(IDE_PANEL_ID)
-      void revealFirstChange(path)
+      // 回退到中栏时由这里补上「落到第一处改动」；侧栏主体挂载后自己会做。
+      if (surface === 'main') void ideRevealFirstChange(store, path)
       return true
     }
     const cardPath = (card) => ideRelativeWorkspacePath(
@@ -34788,7 +34983,9 @@ function apply(ctx) {
         else if (command.action === 'git-window') {
           // 不在代码工作区时先回到工作区并打开；在工作区里是纯开关。
           // 脱离开启后它已经是全局底栏，在哪个页面都能直接开关，不必先跳回去。
+          // 右侧栏代码工作区里开的则是侧栏自己那份（默认收起）。
           if (immersive || store.getState().gitWindowDetached === true) store.toggleGitWindow()
+          else if ((Number(store.getState().sidebarViews) || 0) > 0) store.toggleSidebarGitWindow()
           else {
             store.setGitWindowOpen(true)
             openPanel()
@@ -35037,12 +35234,11 @@ function apply(ctx) {
       goToChat: (sessionId) => backToChat(sessionId),
       composeText: (text) => composeInChat(text),
       // The card's file chips open files exactly like the conversation's file
-      // cards do: one workspace tab, one panel selection, no preview pane.
+      // cards do: in the right-Sidebar code workspace, no preview pane.
       openInWorkspace: (path) => {
         if (typeof path !== 'string' || path === '') return false
-        if (store.openAt(path, undefined) !== true) return false
+        if (openSidebarWorkspace(path) === '') return false
         store.setNotice('')
-        selectPanel(IDE_PANEL_ID)
         return true
       },
       // Switching a Session is a UI navigation, which lands on the Conversation.
@@ -35207,6 +35403,14 @@ function apply(ctx) {
         canOpen: (address) => workspaceUsed && store.getState().jumpEnabled === true && ideIsTextAddress(address),
         title: () => translate('title'),
       }), 'dsh-ide-window: file address type')
+
+      // 右侧栏里的代码工作区：不是文件类型（没有 patterns），由本插件从会话
+      // 入口按 kind 打开。页面标签按 kind 去重，多次点文件只更新导航参数。
+      scoped.effect(() => scoped.sidebarRightTabs.register({
+        id: IDE_SIDEBAR_WORKSPACE_ID,
+        kind: IDE_SIDEBAR_WORKSPACE_KIND,
+        title: () => translate('title'),
+      }), 'dsh-ide-window: sidebar workspace type')
     })
   } catch (error) {
     void error
@@ -35220,6 +35424,23 @@ function apply(ctx) {
     locale: IDE_NS,
     inject: () => ({ translate, jump: jumpFromAddress }),
   }, IdeFileJump)), 'dsh-ide-window: file jump body')
+
+  // 右侧栏代码工作区的主体：同一套代码页组件，但不接管中栏。
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab',
+    key: IDE_SIDEBAR_WORKSPACE_ID,
+    registrant: IDE_NS,
+    locale: IDE_NS,
+    inject: () => ({
+      store,
+      translate,
+      onBackToChat: backToChat,
+      onToggleSidebar: toggleSidebarManually,
+      navigate,
+      paletteActions,
+      onReferenceToChat: referenceToChat,
+    }),
+  }, IdeSidebarWorkspace)), 'dsh-ide-window: sidebar workspace body')
 
   ctx.effect(() => () => store.dispose(), 'dsh-ide-window: streams')
 }

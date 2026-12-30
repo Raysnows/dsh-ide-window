@@ -77,6 +77,26 @@ html[data-windows-titlebar] .iw-root .iw-back-chat {
   top: calc((var(--dsh-frame-top-clearance, 0px) - 28px) / 2);
   left: 8px;
 }
+/* 右侧栏里的代码工作区：栏内没有窗口标题条，工具栏在窄栏里允许横向滚动。 */
+.iw-root--sidebar {
+  width: 100%;
+  min-width: 0;
+  padding-top: 0;
+}
+.iw-root--sidebar .iw-toolbar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.iw-root--sidebar .iw-toolbar > * {
+  flex: 0 0 auto;
+}
+html[data-platform='darwin'] .iw-root--sidebar .iw-back-chat,
+html[data-windows-titlebar] .iw-root--sidebar .iw-back-chat {
+  position: static;
+  top: auto;
+  left: auto;
+}
 .iw-project {
   position: relative;
   display: flex;

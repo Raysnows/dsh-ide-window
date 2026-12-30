@@ -1381,6 +1381,15 @@ function ideCreateStore(refs) {
      * Empty means "follow the Session", which is the default.
      */
     treeVisible: prefs.treeVisible !== false,
+    /**
+     * 右侧栏版代码工作区自己的目录树 / Git 窗口开关。
+     * 和中栏的 `treeVisible` / `gitWindowOpen` 分开：侧边栏打开时默认都收起，
+     * 用户临时展开不会改掉中栏工作区的布局偏好。
+     */
+    sidebarTreeVisible: false,
+    sidebarGitWindowOpen: false,
+    /** 当前挂载着的右侧栏代码工作区数量（切走或关闭时减回去）。 */
+    sidebarViews: 0,
     treeWidth: ideClamp(Number(prefs.treeWidth) || 300, 190, 560),
     filter: '',
     /** Whether the Search Everywhere palette is open. */
@@ -2616,6 +2625,39 @@ function ideCreateStore(refs) {
     patch({ treeVisible: visible })
   }
 
+  /** 右侧栏代码工作区的目录树开关（不持久化，也不动中栏的偏好）。 */
+  function setSidebarTreeVisible(visible) {
+    const next = visible === true
+    if (state.sidebarTreeVisible === next) return
+    patch({ sidebarTreeVisible: next })
+  }
+
+  /** 右侧栏代码工作区的 Git 窗口开关（默认收起，不持久化）。 */
+  function setSidebarGitWindowOpen(open) {
+    const next = open === true
+    if (state.sidebarGitWindowOpen === next) return
+    patch({ sidebarGitWindowOpen: next })
+  }
+
+  /** 开关右侧栏代码工作区的 Git 窗口。 */
+  function toggleSidebarGitWindow() {
+    patch({ sidebarGitWindowOpen: state.sidebarGitWindowOpen !== true })
+  }
+
+  /** 右侧栏代码工作区挂载：默认收起目录树与 Git 窗口。 */
+  function enterSidebarView() {
+    patch({
+      sidebarViews: (Number(state.sidebarViews) || 0) + 1,
+      sidebarTreeVisible: false,
+      sidebarGitWindowOpen: false,
+    })
+  }
+
+  /** 右侧栏代码工作区卸载。 */
+  function leaveSidebarView() {
+    patch({ sidebarViews: Math.max(0, (Number(state.sidebarViews) || 0) - 1) })
+  }
+
   /** Resize the tree column. */
   function setTreeWidth(width, persist = true) {
     const next = ideClamp(Math.round(width), 190, 560)
@@ -3135,6 +3177,11 @@ function ideCreateStore(refs) {
     closeAllTabs,
     activateTab,
     setTreeVisible,
+    setSidebarTreeVisible,
+    setSidebarGitWindowOpen,
+    toggleSidebarGitWindow,
+    enterSidebarView,
+    leaveSidebarView,
     setTreeWidth,
     setFilter,
     searchFiles,

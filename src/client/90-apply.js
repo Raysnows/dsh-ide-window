@@ -708,7 +708,11 @@ function apply(ctx) {
   }
 
   const paletteActions = [
-    { id: 'tree', labelKey: 'paletteActionTree', run: () => store.setTreeVisible(!store.getState().treeVisible) },
+    { id: 'tree', labelKey: 'paletteActionTree', run: () => {
+      const look = store.getState()
+      if (!immersive && (Number(look.sidebarViews) || 0) > 0) store.setSidebarTreeVisible(look.sidebarTreeVisible !== true)
+      else store.setTreeVisible(!look.treeVisible)
+    } },
     { id: 'refresh', labelKey: 'paletteActionRefresh', run: () => store.refreshAll() },
     { id: 'jump', labelKey: 'paletteActionJump', run: () => store.setJumpEnabled(!store.getState().jumpEnabled) },
     { id: 'closeTabs', labelKey: 'paletteActionCloseTabs', run: () => store.closeAllTabs() },
@@ -843,6 +847,8 @@ function apply(ctx) {
       selectPanel,
       backToChat,
       openPanel,
+      openSidebarWorkspace,
+      jumpFromAddress,
       store,
       diagnostics: () => ideLogSnapshot(),
       copyDiagnostics: () => exportDiagnostics(),
@@ -994,6 +1000,40 @@ function apply(ctx) {
     store.setGitWindowOpen(store.getState().gitWindowDefault)
     selectPanel(IDE_PANEL_ID)
   }
+
+  /**
+   * 在右侧栏打开代码工作区并跳到指定文件。
+   *
+   * 页面标签按 kind 去重：再次调用只更新导航参数与 revision，侧栏主体据此切换
+   * 文件。服务缺失或调用失败时退回原来的中栏行为，不让点击变成没反应。
+   *
+   * @returns `'sidebar'`、`'main'`（回退成功）或 `''`（路径不在工作区里）。
+   */
+  function openSidebarWorkspace(path, options = {}) {
+    if (typeof path !== 'string' || path === '') return ''
+    const relative = ideRelativeTo(store.getState().rootPath, path)
+    if (relative === null || relative === '') return ''
+    const line = typeof options.line === 'number' && Number.isFinite(options.line) && options.line > 0
+      ? Math.floor(options.line)
+      : undefined
+    const params = { path, revealChange: options.revealChange === true }
+    if (line !== undefined) params.line = line
+    const sidebar = refs.sidebarRight.current
+    if (sidebar !== undefined && typeof sidebar.openTab === 'function') {
+      try {
+        sidebar.openTab(IDE_SIDEBAR_WORKSPACE_KIND, { params })
+        workspaceUsed = true
+        return 'sidebar'
+      } catch (error) {
+        ideLogRecord('warn', 'nav', 'sidebar workspace open failed', String(error?.message ?? error))
+      }
+    }
+    if (store.openAt(path, line) !== true) return ''
+    store.setNotice('')
+    workspaceUsed = true
+    selectPanel(IDE_PANEL_ID)
+    return 'main'
+  }
   /**
    * A file address was opened somewhere in the shell; jump the workspace there.
    *
@@ -1009,9 +1049,9 @@ function apply(ctx) {
   function jumpFromAddress(tabId, address, params) {
     const parsed = ideParseFileAddress(address)
     const line = typeof params?.line === 'number' && Number.isFinite(params.line) ? params.line : undefined
-    const opened = parsed === undefined || parsed.path === ''
-      ? false
-      : store.openAt(parsed.path, line)
+    const surface = parsed === undefined || parsed.path === ''
+      ? ''
+      : openSidebarWorkspace(parsed.path, { line })
     if (typeof tabId === 'string') {
       try {
         refs.sidebarRight.current?.close(tabId)
@@ -1019,9 +1059,8 @@ function apply(ctx) {
         void error
       }
     }
-    if (opened) {
+    if (surface !== '') {
       store.setNotice('')
-      selectPanel(IDE_PANEL_ID)
       return
     }
     store.setNotice(translate('jumpFailed'))
@@ -1047,28 +1086,14 @@ function apply(ctx) {
    */
   ctx.effect(() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
-    // 「已编辑」卡片只带路径；打开后要求 git 给出这块改动从哪一行开始，
-    // 落到被编辑的代码上，而不是永远停在文件开头（用户实测）。
-    const revealFirstChange = async (path) => {
-      const answer = await ideDiffQuery(
-        store.getState().rootPath,
-        path,
-        undefined,
-        { historyFallback: true },
-      ).catch(() => undefined)
-      if (answer === undefined || answer.ok !== true) return
-      const line = ideFirstChangedLine(answer.hunks)
-      if (line <= 0) return
-      // 用户可能已经切到别处了：只在还停在这个文件上时才滚过去。
-      if (store.getState().activePath !== path) return
-      store.openAt(path, line)
-    }
     const openInWorkspace = (path) => {
       if (path === '') return false
-      if (!store.openAt(path, undefined)) return false
+      // 从会话卡片进来时在右侧栏打开代码工作区，不再把中栏从对话抢走。
+      const surface = openSidebarWorkspace(path, { revealChange: true })
+      if (surface === '') return false
       store.setNotice('')
-      selectPanel(IDE_PANEL_ID)
-      void revealFirstChange(path)
+      // 回退到中栏时由这里补上「落到第一处改动」；侧栏主体挂载后自己会做。
+      if (surface === 'main') void ideRevealFirstChange(store, path)
       return true
     }
     const cardPath = (card) => ideRelativeWorkspacePath(
@@ -1517,7 +1542,9 @@ function apply(ctx) {
         else if (command.action === 'git-window') {
           // 不在代码工作区时先回到工作区并打开；在工作区里是纯开关。
           // 脱离开启后它已经是全局底栏，在哪个页面都能直接开关，不必先跳回去。
+          // 右侧栏代码工作区里开的则是侧栏自己那份（默认收起）。
           if (immersive || store.getState().gitWindowDetached === true) store.toggleGitWindow()
+          else if ((Number(store.getState().sidebarViews) || 0) > 0) store.toggleSidebarGitWindow()
           else {
             store.setGitWindowOpen(true)
             openPanel()
@@ -1766,12 +1793,11 @@ function apply(ctx) {
       goToChat: (sessionId) => backToChat(sessionId),
       composeText: (text) => composeInChat(text),
       // The card's file chips open files exactly like the conversation's file
-      // cards do: one workspace tab, one panel selection, no preview pane.
+      // cards do: in the right-Sidebar code workspace, no preview pane.
       openInWorkspace: (path) => {
         if (typeof path !== 'string' || path === '') return false
-        if (store.openAt(path, undefined) !== true) return false
+        if (openSidebarWorkspace(path) === '') return false
         store.setNotice('')
-        selectPanel(IDE_PANEL_ID)
         return true
       },
       // Switching a Session is a UI navigation, which lands on the Conversation.
@@ -1936,6 +1962,14 @@ function apply(ctx) {
         canOpen: (address) => workspaceUsed && store.getState().jumpEnabled === true && ideIsTextAddress(address),
         title: () => translate('title'),
       }), 'dsh-ide-window: file address type')
+
+      // 右侧栏里的代码工作区：不是文件类型（没有 patterns），由本插件从会话
+      // 入口按 kind 打开。页面标签按 kind 去重，多次点文件只更新导航参数。
+      scoped.effect(() => scoped.sidebarRightTabs.register({
+        id: IDE_SIDEBAR_WORKSPACE_ID,
+        kind: IDE_SIDEBAR_WORKSPACE_KIND,
+        title: () => translate('title'),
+      }), 'dsh-ide-window: sidebar workspace type')
     })
   } catch (error) {
     void error
@@ -1949,6 +1983,23 @@ function apply(ctx) {
     locale: IDE_NS,
     inject: () => ({ translate, jump: jumpFromAddress }),
   }, IdeFileJump)), 'dsh-ide-window: file jump body')
+
+  // 右侧栏代码工作区的主体：同一套代码页组件，但不接管中栏。
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab',
+    key: IDE_SIDEBAR_WORKSPACE_ID,
+    registrant: IDE_NS,
+    locale: IDE_NS,
+    inject: () => ({
+      store,
+      translate,
+      onBackToChat: backToChat,
+      onToggleSidebar: toggleSidebarManually,
+      navigate,
+      paletteActions,
+      onReferenceToChat: referenceToChat,
+    }),
+  }, IdeSidebarWorkspace)), 'dsh-ide-window: sidebar workspace body')
 
   ctx.effect(() => () => store.dispose(), 'dsh-ide-window: streams')
 }

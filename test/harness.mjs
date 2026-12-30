@@ -2888,7 +2888,7 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
     && iconSource.includes('M2.6 4.2c0-.8.6-1.4 1.4-1.4h8')
     && iconSource.includes('vectorEffect'),
   'the top-left chat bubble is the enlarged 13px tab icon, not a different round glyph')
-  check(panelSource.includes("onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true) }),"),
+  check(panelSource.includes("onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true), treeOpen, onToggleTree: toggleTree }),"),
     'the toolbar back button is wired to the panel back action')
   check(panelSource.includes('function IdeFeedbackDialog')
     && panelSource.includes('template=bug_report.yml')
@@ -4172,6 +4172,10 @@ function floatTranscriptSource() {
   }
   check(source.includes('clicked !== cardButton'), 'a delivered card\'s own action buttons keep their job')
   check(source.includes("addEventListener('click', onChangedFileClick, true)"), 'the claim runs in the capture phase')
+  check(source.includes("openSidebarWorkspace(path, { revealChange: true })"),
+    'changed and presented file cards open the right-Sidebar workspace', 'file card entry')
+  check(source.includes("openSidebarWorkspace(parsed.path, { line })"),
+    'file addresses open the right-Sidebar workspace', 'file address entry')
 }
 
 // ---- mouse gestures -------------------------------------------------------
@@ -5431,7 +5435,8 @@ check(!modeLog.some((entry) => entry[0] === 'openTab'), 'open never opens a righ
 check(!modeLog.some((entry) => entry[0] === 'toggleExpanded'), 'open never expands the right column')
 
 // A reference opened elsewhere now routes here: the claiming body forwards the
-// address and its line, closes its own tab and selects the panel.
+// address and its line to the right-Sidebar code workspace, closes its own tab
+// and never steals the main column.
 // The claim is per registration, so the one that matters here is this
 // context's own definition.
 const modeFileType = mode.record.chatTypes.find((entry) => entry.id === 'dsh-ide-window:file')
@@ -5452,15 +5457,71 @@ const fileBody = mode.record.registrations.find((entry) => entry.key === 'dsh-id
 // forwards and closes it. Model that by opening one first.
 mode.ctx.sidebarRight.openTab('dsh-ide-window-file')
 const claimTabId = mode.ctx.sidebarRight.tabsIn().at(-1)?.id
+const selectedBeforeJump = mode.record.selected
+const openTabsBeforeJump = modeLog.filter((entry) => entry[0] === 'openTab').length
 fileBody.inject().jump(claimTabId, claimAddress, { line: 2 })
 await tick()
 const jumpedByReference = modeStore.getState()
-check(jumpedByReference.activePath === 'src/App.ts', 'a reference opened the panel on that file', String(jumpedByReference.activePath))
-check(jumpedByReference.tabs.find((entry) => entry.path === 'src/App.ts')?.reveal === 2, 'the reference line travelled with it')
-check(mode.record.selected === 'dsh-ide-window:code', 'a reference selects the code panel', String(mode.record.selected))
+const referenceOpens = modeLog.filter((entry) => entry[0] === 'openTab').slice(openTabsBeforeJump)
+check(referenceOpens.length === 1 && referenceOpens[0][1] === 'dsh-ide-window-workspace',
+  'a reference opens the sidebar code workspace tab', JSON.stringify(referenceOpens))
+check(referenceOpens[0]?.[2]?.params?.path === 'src/App.ts' && referenceOpens[0]?.[2]?.params?.line === 2,
+  'the reference path and line travel in the navigation params', JSON.stringify(referenceOpens[0]?.[2]))
+check(mode.record.selected === selectedBeforeJump, 'a reference does not select the main code panel', String(mode.record.selected))
+check(jumpedByReference.activePath === null, 'the main store is left to the sidebar tab body', String(jumpedByReference.activePath))
 check(modeLog.some((entry) => entry[0] === 'close' && entry[1] === claimTabId), 'the claiming tab is closed again', String(claimTabId))
+// The sidebar body's own effect performs the open using the navigation params.
+const referenceOpen = modeStore.openAt(referenceOpens[0][2].params.path, referenceOpens[0][2].params.line)
+check(referenceOpen === true && modeStore.getState().activePath === 'src/App.ts',
+  'the sidebar body can open the file from the params', String(modeStore.getState().activePath))
+check(modeStore.getState().tabs.find((entry) => entry.path === 'src/App.ts')?.reveal === 2,
+  'the reference line is applied to the tab', JSON.stringify(modeStore.getState().tabs.find((entry) => entry.path === 'src/App.ts')))
+const openTabsBeforeOutside = modeLog.filter((entry) => entry[0] === 'openTab').length
 fileBody.inject().jump('tab-78', 'dsh-resource://file/absolute/etc/hosts', undefined)
 check(modeStore.getState().activePath === 'src/App.ts', 'a path outside the workspace does not steal the editor')
+check(modeLog.filter((entry) => entry[0] === 'openTab').length === openTabsBeforeOutside,
+  'a path outside the workspace opens no sidebar workspace tab')
+
+// The sidebar code workspace is its own page type; it never registers resource
+// patterns and ships a body under its own id.
+const sidebarWorkspaceType = mode.record.chatTypes.find((entry) => entry.id === 'dsh-ide-window:workspace')
+check(sidebarWorkspaceType?.kind === 'dsh-ide-window-workspace' && (sidebarWorkspaceType?.patterns ?? []).length === 0,
+  'the sidebar code workspace is a page type', JSON.stringify(sidebarWorkspaceType ?? null))
+check(typeof sidebarWorkspaceType?.title === 'function', 'the sidebar workspace type carries a title')
+const sidebarWorkspaceBody = mode.record.registrations.find((entry) => entry.key === 'dsh-ide-window:workspace')
+check(typeof sidebarWorkspaceBody?.component === 'function', 'the sidebar workspace body is registered')
+check(sidebarWorkspaceBody?.inject?.().store === modeStore, 'the body shares the panel store')
+const sidebarSource = readFileSync(new URL('../src/client/61-sidebar-workspace.js', import.meta.url), 'utf8')
+check(sidebarSource.includes('surface: \'sidebar\', onEnter: undefined')
+  && sidebarSource.includes('store.openAt(path, line)'),
+  'the body reuses the panel in sidebar mode and opens the navigation target')
+const panelSourceText = readFileSync(new URL('../src/client/40-panel.js', import.meta.url), 'utf8')
+check(panelSourceText.includes("sidebar ? 'iw-root iw-root--sidebar' : 'iw-root'")
+  && panelSourceText.includes('treeOpen ? h(IdeTree')
+  && panelSourceText.includes('sidebarGitWindowOpen === true'),
+  'the sidebar surface has its own default-collapsed tree and Git window')
+
+// The sidebar workspace starts with both panes collapsed and does not touch the
+// main panel's layout preferences when they are toggled there.
+const mainTreeBefore = modeStore.getState().treeVisible
+const mainGitBefore = modeStore.getState().gitWindowOpen
+modeStore.enterSidebarView()
+check(modeStore.getState().sidebarViews === 1
+  && modeStore.getState().sidebarTreeVisible === false
+  && modeStore.getState().sidebarGitWindowOpen === false,
+  'the sidebar workspace starts with the tree and Git window collapsed', JSON.stringify(modeStore.getState().sidebarGitWindowOpen))
+modeStore.setSidebarTreeVisible(true)
+modeStore.setSidebarGitWindowOpen(true)
+check(modeStore.getState().sidebarTreeVisible === true && modeStore.getState().sidebarGitWindowOpen === true,
+  'the sidebar panes can be expanded on demand')
+check(modeStore.getState().treeVisible === mainTreeBefore && modeStore.getState().gitWindowOpen === mainGitBefore,
+  'sidebar toggles leave the main panel preferences untouched')
+modeStore.toggleSidebarGitWindow()
+check(modeStore.getState().sidebarGitWindowOpen === false, 'the sidebar Git window toggles independently')
+modeStore.leaveSidebarView()
+check(modeStore.getState().sidebarViews === 0, 'leaving the sidebar workspace releases its mount count')
+modeStore.setSidebarTreeVisible(false)
+modeStore.setSidebarGitWindowOpen(false)
 
 // The mount effect folds the navigation column and never re-selects.
 const selectionsBeforeMount = mode.record.selected

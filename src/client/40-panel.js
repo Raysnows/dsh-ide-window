@@ -117,7 +117,8 @@ function IdeProjectMenu({ store, state, projects, tr, onSelectProject }) {
 }
 
 /** The toolbar. */
-function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSidebar, onBackToChat, onOpenFeedback }) {
+function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSidebar, onBackToChat, onOpenFeedback, treeOpen, onToggleTree }) {
+  const treeShown = typeof treeOpen === 'boolean' ? treeOpen : state.treeVisible
   return h('div', { className: 'iw-toolbar' }, [
     h('button', {
       key: 'back-chat',
@@ -149,9 +150,12 @@ function IdeToolbar({ store, state, tr, projects, onSelectProject, onToggleSideb
     h('div', { key: 'gap', className: 'iw-spacer' }),
     h(IdeToolButton, {
       key: 'tree',
-      title: state.treeVisible ? tr('hideFiles') : tr('showFiles'),
-      on: state.treeVisible,
-      onClick: () => store.setTreeVisible(!state.treeVisible),
+      title: treeShown ? tr('hideFiles') : tr('showFiles'),
+      on: treeShown,
+      onClick: () => {
+        if (typeof onToggleTree === 'function') onToggleTree()
+        else store.setTreeVisible(!state.treeVisible)
+      },
     }, h(IdeTreeIcon, { size: 15 })),
     h(IdeToolButton, {
       key: 'live',
@@ -697,9 +701,12 @@ function IdeFeedbackDialog({ tr, open, onClose }) {
 /** How many times the panel body has rendered; a probe can read it. */
 let idePanelRenders = 0
 
-function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter, useSessions, useWorkspaces, navigate, paletteActions, onReferenceToChat }) {
+function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter, useSessions, useWorkspaces, navigate, paletteActions, onReferenceToChat, surface }) {
   const tr = ideTranslateOf({ t, translate })
   const actions = paletteActions ?? []
+  // 右侧栏版：同一套代码页组件，但不接管中栏、不收起左导航，目录树与 Git
+  // 窗口有自己独立的开关（默认收起）。
+  const sidebar = surface === 'sidebar'
 
   // 所有弹层共用一套拖动：手柄在标题栏上，面板挂载时装一次、卸载时摘掉。
   useEffect(() => ideAttachDialogDrag(), [])
@@ -748,7 +755,8 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
       if (found.ok === true && found.mavenRepo !== '') store.setMavenRepoDetected(found.mavenRepo, found.mavenRepoExists === true)
       if (found.ok === true && found.lspPipeline !== undefined) setSetupPipeline(found.lspPipeline)
       if (cancelled || found.ok !== true || found.lsp === true) return
-      if (!ideSetupDismissed) setSetupOpen(true)
+      // 侧栏版只展示代码页：语言服务引导只在中栏工作区自动弹出，别盖住侧栏。
+      if (!ideSetupDismissed && !sidebar) setSetupOpen(true)
     })
     return () => { cancelled = true }
   }, [])
@@ -775,6 +783,11 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   idePanelRenders += 1
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
   const tab = state.tabs.find((entry) => entry.path === state.activePath)
+  const treeOpen = sidebar ? state.sidebarTreeVisible === true : state.treeVisible === true
+  const toggleTree = () => {
+    if (sidebar) store.setSidebarTreeVisible(!treeOpen)
+    else store.setTreeVisible(!state.treeVisible)
+  }
 
   // Second resolver: the panel asks the same two snapshots the tracker uses, so
   // a tracker that missed its pass cannot leave the panel blank. Both writers
@@ -960,8 +973,12 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
   const codeLineHeight = Number.isFinite(state.codeLineHeight) ? state.codeLineHeight : IDE_CODE_LINE_HEIGHT_DEFAULT
   const codeFontFamily = typeof state.codeFontFamily === 'string' ? state.codeFontFamily : ''
   const treeSize = Number.isFinite(state.treeFontSize) ? state.treeFontSize : 14.5
+  // 侧栏版使用自己的 Git 窗口开关：默认收起，关闭按钮也只关侧栏这一页。
+  const gitWindowState = sidebar
+    ? { ...state, gitWindowOpen: state.sidebarGitWindowOpen === true }
+    : state
   return h('div', {
-    className: 'iw-root',
+    className: sidebar ? 'iw-root iw-root--sidebar' : 'iw-root',
     // The shared palette attribute: the theme stylesheet targets this, so any
     // plugin that sets it on its own root gets the same colours.
     'data-dsh-theme': ideIsThemeId(state.theme) ? state.theme : undefined,
@@ -975,7 +992,7 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
     },
   }, [
     h(IdeStyles, { key: 'style' }),
-    h(IdeToolbar, { key: 'toolbar', store, state, tr, projects, onSelectProject: selectProject, onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true) }),
+    h(IdeToolbar, { key: 'toolbar', store, state, tr, projects, onSelectProject: selectProject, onToggleSidebar, onBackToChat, onOpenFeedback: () => setFeedbackOpen(true), treeOpen, onToggleTree: toggleTree }),
     h('div', { key: 'toasts', className: 'iw-toast-layer', 'aria-live': 'polite' }, notice),
     state.themeMenu === true
       ? h(IdeThemePopup, { key: 'themepopup', store, themeId: ideIsThemeId(state.theme) ? state.theme : '', tr })
@@ -1041,8 +1058,8 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
     }),
     h('div', { key: 'workarea', className: 'iw-workarea' }, [
       h('div', { key: 'body', className: 'iw-body' }, [
-        state.treeVisible ? h(IdeTree, { key: 'tree', store, state, tr }) : null,
-        state.treeVisible ? h(IdeResizer, { key: 'resize', store, state, tr }) : null,
+        treeOpen ? h(IdeTree, { key: 'tree', store, state, tr }) : null,
+        treeOpen ? h(IdeResizer, { key: 'resize', store, state, tr }) : null,
         h('div', { key: 'editor', className: 'iw-editor' }, [
           h(IdeTabStrip, { key: 'tabs', store, state, tr, onBackToChat }),
           tab === undefined
@@ -1055,7 +1072,13 @@ function IdePanel({ t, store, translate, onBackToChat, onToggleSidebar, onEnter,
           content,
         ]),
       ]),
-      h(IdeGitWindowSlot, { key: 'gitwindow', store, state, tr }),
+      h(IdeGitWindowSlot, {
+        key: 'gitwindow',
+        store,
+        state: gitWindowState,
+        tr,
+        onCloseGitWindow: sidebar ? () => store.setSidebarGitWindowOpen(false) : undefined,
+      }),
     ]),
     h(IdeStatusBar, { key: 'status', store, state, tab, tr }),
     state.paletteOpen

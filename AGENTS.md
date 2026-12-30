@@ -42,7 +42,7 @@
 index.js               宿主（Node ESM）：注册 20 条 HTTP 路由，转发到 DSH 服务
 client.js              客户端产物（build.mjs 生成，**必须提交**）
 src/client/*.js        客户端源码片段（构建时按文件名排序拼接）
-build.mjs              把 25 个片段 + locale 拼成 client.js
+build.mjs              把 26 个片段 + locale 拼成 client.js
 cordis.patch.yml       bundle patch：把插件插入 profile（id: dsh-ide-window）
 locale/{zh,en}.json    UI 文案（中英各 889 个键，键集合必须一致）；插件管理器也从这里读标题/描述
 docs/guides/*.en.md   安装引导的英文原文（中文是同名不带 .en 的那份）
@@ -70,6 +70,7 @@ docs/guides/*.en.md   安装引导的英文原文（中文是同名不带 .en �
 | `57-lsp-servers.js` | **语言服务目录**：设置里的「语言服务」区（10 个可用服务器 + 安装/卸载引导）、「没有语言服务」的安装引导弹窗 |
 | `59-gesture-settings.js` | 设置分区（快捷键 / 字号 / 语言服务）+ 标签页右键菜单组件 |
 | `60-jump.js` | 文件地址声明与跳转拦截（`dsh-resource://file/session/**`） |
+| `61-sidebar-workspace.js` | **右侧栏代码工作区**：页面标签 `dsh-ide-window-workspace` 的主体（`IdeSidebarWorkspace`），复用面板/代码页但默认收起目录树与 Git 窗口；文件地址跳转后的落点 |
 | `65-lsp.js` | LSP 语义辅助（符号消歧、注解属性、外部字段位置映射） |
 | `66-callchain.js` | 调用链（Alt+单击）：沿 `findReferences` 向上递归，思维导图式浮层 |
 | `68-grep.js` | 工作区搜索 + jar 源码查询客户端 |
@@ -233,7 +234,7 @@ docs/guides/*.en.md   安装引导的英文原文（中文是同名不带 .en �
 | `conversation.header.leading` | 会话表头左侧的入口按钮 |
 | `settings.section`（id `dsh-ide-window`，order 70） | 设置左侧导航里的独立一页「代码工作区」（与「归档管理」同级） |
 | `shell.overlay`（list） | 面板内浮层（用法弹层等）+ 悬浮助手卡（`dsh-ide-window:float`，order 60） |
-| `sidebar.right.pane.tab` | 仅用于文件地址认领（body 不渲染） |
+| `sidebar.right.pane.tab` | 文件地址认领（body 只转发，不渲染）+ 右侧栏代码工作区主体（`dsh-ide-window:workspace`） |
 | `sidebar.footer.action` | 左下角入口 |
 
 > `shell.bottom` 是**单例槽**，已被 git 插件占用，**不要抢**。
@@ -288,10 +289,12 @@ tail -f /tmp/dsh-ide-test/logs/dsh-ide-window.log # 自测实例
   - **换工作区要清空导航状态**：`enterProject` / `setRoot` 在根真正变化时一并 `clearedNavigation()`（`historyBack`/`historyForward`/`cursor`/`scroll`/`lastSymbol`）。这些值都按**相对路径**记，换个项目后同一个 `src/main/java/...` 是另一个文件，留着就会「上一步」跳到新项目的同名文件（用户要求）。只换 Session、根没变时不要清
   - **jar 源码标签也是历史里的一步**：切到**已打开的** jar 标签（`openJarSource` 的 else 分支）也要 `recordHistory()`——以前只在新开标签时记，于是从 Controller 双击进依赖 jar 里的常量后「后退」回不去（用户实测）；`revealJarTab`（同一个 jar 标签里从访问器落到字段）同理。**关掉的 jar 标签**在回退时跳过（`historyEntryRestorable`），不要为 `#jar#…` 合成路径新开假标签去读一个不存在的文件
 - 项目跟随会话：面板根目录**永远由当前会话决定**（`45-tracker` 解析会话 → 工作区）；项目下拉只做「切到该工作区的会话」，不再持久化手动选择（原 `preferredRoot` 已删除）；切换项目走 `enterProject(root, session)`，**会话与根目录一次 patch、一次 restart**（分两步会让旧标签以新会话作用域重读，闪出 `outside-workspace` 红字）；面板里读 `getState()` 判断而非订阅 `rootPath`，避免手动切换被跟随逻辑回滚
-- 对话里的文件卡片点开都走本插件工作区，不再打开右侧预览（捕获阶段拦 `click`，随后 `selectPanel`）：
-  - **「已编辑 N 个文件」卡片**：点**文件行**进工作区（行内隐藏 span 带绝对路径），并落到该文件第一处改动；如果工作区已经干净（这轮改动已提交），`/dsh-ide/diff` 的 `historyFallback` 会回退到最近一次触碰该文件的提交，不会停在文件开头。Markdown 文件带跳转行时自动切到「源码」视图，渲染预览没有行锚点，停在预览里等于没跳。**卡片头部仍打开官方 review**——一个列表最有用的事就是看整体差异
-  - **「已编辑 <文件名>」卡片**（只有 1 个文件）：整张卡点进工作区
-  - **交付文件卡**（`[data-presented-file]`）：点卡片进工作区；卡片自己的操作按钮**不拦**
+- 对话里的文件卡片点开都走本插件工作区，不再打开右侧预览（捕获阶段拦 `click`）：**在右侧栏打开「代码工作区」标签**（`sidebarRight.openTab(IDE_SIDEBAR_WORKSPACE_KIND, { params: { path, line, revealChange } })`，见 4.1.7），中栏对话不被打断；只有侧栏服务缺失/调用失败时才回退 `selectPanel` 中栏面板：
+  - **「已编辑 N 个文件」卡片**：点**文件行**在侧栏打开（行内隐藏 span 带绝对路径），并落到该文件第一处改动；如果工作区已经干净（这轮改动已提交），`/dsh-ide/diff` 的 `historyFallback` 会回退到最近一次触碰该文件的提交，不会停在文件开头。Markdown 文件带跳转行时自动切到「源码」视图，渲染预览没有行锚点，停在预览里等于没跳。**卡片头部仍打开官方 review**——一个列表最有用的事就是看整体差异
+  - **「已编辑 <文件名>」卡片**（只有 1 个文件）：整张卡点进侧栏代码工作区
+  - **交付文件卡**（`[data-presented-file]`）：点卡片进侧栏；卡片自己的操作按钮**不拦**
+  - **悬浮助手卡的文件链接**同样走 `openInWorkspace` 进侧栏；打开外部文件（不在工作区里）仍回退 `openExternal` + `openPanel`
+  - **文件地址**（`dsh-resource://file/session/**`，包括 DSH 代码工作视图、轨迹、官方改动审查里的文件链接）：`60-jump.js` 认领，`jumpFromAddress` 改走 `openSidebarWorkspace` 并关闭认领标签，不再选中栏
 - 视图持久化：每个工作区记标签/激活项/展开目录/树宽/树可见性（≤3 个）
 - 大文件保护：>6000 行或超字节上限时截断提示
 - **Markdown 文件预览**：`.md/.markdown/.mdx` 打开即渲染（`IdeFloatMarkdown` 复用），顶部只有「预览 / 源码」两个按钮（**文件名不在这里重复**，面包屑已经写着）；判定是纯函数 `ideIsMarkdownPath`（有用例）。**内容跟随窗口宽度**：`.iw-md-body` 不能写死 `max-width`（旧版 860px，宽窗口右侧留一大块空白，用户实测反馈），现在是 `width: 100%; max-width: none`，`.iw-md` 左右留 28px；表格本身就是 `width: 100%`，会一起铺满。
@@ -350,6 +353,15 @@ tail -f /tmp/dsh-ide-test/logs/dsh-ide-window.log # 自测实例
 - **回滚未提交改动**：分支树右键菜单的「回滚…」打开 `IdeGitRollbackDialog`，列出 `git.files`（当前分支的已暂存、未暂存、未跟踪条目），默认全选、可勾选、点行看差异；确认调宿主 `rollback`。宿主用 `git restore --source=HEAD --staged --worktree` 同时恢复暂存区与工作区，未跟踪条目走 `git clean -f -d --`，重命名用 `parseStatus` 的 `oldPath` 连旧路径一起还原；选中的路径已无改动时返回 `git-rollback-stale`。`git.dirty === 0` 时菜单项禁用（灰掉）。写操作完成走 `afterGitWrite`，成功通知显示回滚文件数。
 - **数据**：提交历史走 `/dsh-ide/git` 的只读 `history`（`ref` 为空看 `--all`），提交详情走 `commit-detail`；两者都在 `GIT_READ_ACTIONS`，只读会话可读。写操作仍然只走既有路由，权限规则不变。
 - **边界**：只做只读历史浏览与共享动作，不把原插件的中央差异面板、多仓库下拉和独立右键菜单整体搬过来；差异改用现有 patch 路由驱动的并排窗口：每栏独立横向滚动、行号固定，两栏内容不互相覆盖。
+
+### 4.1.7 右侧栏代码工作区（从会话进入）
+
+从 DSH 会话里的文件卡片、交付文件卡或文件地址进入时，不再把中栏从对话抢走，而是在 DSH 右侧栏打开「代码工作区」页面标签：
+
+- **页面标签**：`sidebarRightTabs.register({ id: 'dsh-ide-window:workspace', kind: 'dsh-ide-window-workspace' })`（无 `patterns` 的页面类型，只由本插件打开）；主体注册在 `sidebar.right.pane.tab`，key 同 id。出口 `openSidebarWorkspace(path, options)` 放在 `90-apply.js`，用 `sidebarRight.openTab(kind, { params })` 打开。`navigation.revision` 变化代表下一次打开，主体据此 `store.openAt(path, line)`；`revealChange` 时再查 `/dsh-ide/diff` 落到第一处改动。
+- **不接管中栏**：主体复用 `IdePanel`，但传 `surface: 'sidebar'`、不传 `onEnter`，所以不会 `selectPanel(IDE_PANEL_ID)`、不隐藏 DSH 左导航、不打开悬浮卡、不调用 `enter()`；中栏的页头入口、`⌘2`、左下角入口仍打开原来的中栏工作区。
+- **默认只展示代码页**：侧栏有独立的 `sidebarTreeVisible` / `sidebarGitWindowOpen`（默认 `false`，不持久化），与中栏的 `treeVisible` / `gitWindowOpen` 分开；工具栏的目录树按钮、Search Everywhere 的目录树动作和 `⌥1`（`Alt+1`）在侧栏挂载时操作的是这份侧栏状态。Git 窗口关闭按钮也只关侧栏这一份。`IdePanel` 的语言服务安装引导只在 `!sidebar` 时自动弹出，不盖住侧栏代码页。
+- **其它功能照常**：标签页、面包屑、代码导航、右键菜单、搜索、主题、状态栏、Git 分支徽标等复用代码页组件；侧栏服务缺失或 `openTab` 抛错时回退原来的中栏打开行为。`sidebarViews` 记录挂载数量，`enterSidebarView` 每次挂载重置侧栏的两个开关，卸载时递减。
 
 ### 4.2 语义导航（LSP：dsh-lsp-java）
 
@@ -631,8 +643,9 @@ tail -f /tmp/dsh-ide-test/logs/dsh-ide-window.log # 自测实例
 
 ## 五、关键设计决策（为什么这么做）
 
-1. **面板占中栏 `main`，不占右侧栏**。
-   右侧栏方案试过两次都失败：面板被卸载、蒙版盖住输入框。**不要再试**。
+1. **中栏面板占 `main`，不把主面板搬进右侧栏**。
+   右侧栏方案试过两次都失败：面板被卸载、蒙版盖住输入框。**不要再试把主面板或它的 `main` 槽位搬过去**。
+   右侧栏只允许一个**独立的页面标签**（`dsh-ide-window:workspace`，见 4.1.7）用于会话文件入口：它共享 store/代码页组件，但不 `selectPanel`、不隐藏左导航、不碰悬浮卡；别再把它和「把主面板放右侧栏」混为一谈。
 2. **不注册进 DSH 快捷键目录**。
    那条目录就是官方「编辑快捷键」弹窗的内容，注册进去必然和 DSH 命令混在一起；用户要求「独立分类 + 可改键」，所以绑定由插件自己存（`prefs.shortcutBindings`），派发用 capture 阶段监听器。
    `ctx.shortcuts` 只用来读平台/运行时、以及 `describeBinding` 判冲突。
