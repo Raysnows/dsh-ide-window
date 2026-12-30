@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffWorkspace, gitCommand, parseBranchStatus, parseConflictMarkers, parseGitBranches, parseGitHistory, routeChangesWorkspace } from '../index.js'
+import { diffWorkspace, gitCommand, parseBranchStatus, parseConflictMarkers, parseGitBranches, parseGitHistory, patchWorkspace, routeChangesWorkspace } from '../index.js'
 
 let failures = 0
 const ok = (name) => console.log(`  ✓ ${name}`)
@@ -183,8 +183,21 @@ try {
   // 在功能分支上提交，再合并回主分支。
   writeFileSync(join(repo, 'c.txt'), 'from feature\n')
   await gitCommand({ workspaceRoot: repo, action: 'commit', message: 'feat: 功能分支', paths: ['c.txt'] })
+  const featureCommit = git(['rev-parse', 'feature/git-test'])
   const back = await gitCommand({ workspaceRoot: repo, action: 'switch', name: main })
   equal(back.info.branch, main, 'switching back works')
+  // 查看其他分支新增文件的历史提交 diff：当前索引没有该文件，不能误报未跟踪。
+  const addedOnFeature = await patchWorkspace({
+    workspaceRoot: repo, path: 'c.txt', base: `${featureCommit}^`, target: featureCommit,
+  })
+  check(addedOnFeature.untracked === false && addedOnFeature.text.includes('new file mode') &&
+    addedOnFeature.text.includes('+from feature'),
+    'a file added on another branch is diffed from its commit', JSON.stringify(addedOnFeature).slice(0, 200))
+  // 工作树对比模式仍要识别未跟踪文件。
+  writeFileSync(join(repo, 'untracked-diff.txt'), 'new\n')
+  const untrackedDiff = await patchWorkspace({ workspaceRoot: repo, path: 'untracked-diff.txt' })
+  check(untrackedDiff.untracked === true, 'an untracked file is still reported as untracked for the working tree')
+  rmSync(join(repo, 'untracked-diff.txt'))
   const merged = await gitCommand({ workspaceRoot: repo, action: 'merge', name: 'feature/git-test' })
   check(merged.info.files.length === 0, 'the merge leaves no conflict files')
   check(readFileSync(join(repo, 'c.txt'), 'utf8') === 'from feature\n', 'the merged file is on disk')

@@ -1046,12 +1046,17 @@ export async function patchWorkspace(payload) {
   const target = typeof payload?.target === 'string' && payload.target.trim() !== '' ? payload.target.trim() : ''
   // 差异窗口要像 IDEA 一样连续展示整份文件；调用方按需放大上下文。
   const context = Math.min(Math.max(Number(payload?.context) || 3, 0), 1000000)
-  const tracked = await runCommand('git', ['ls-files', '--error-unmatch', '--', rel], root)
-  if (tracked.code !== 0) return { untracked: true, base, target, text: '', truncated: false }
   const baseSha = await resolveGitCommit(root, base)
   const targetSha = target === '' ? '' : await resolveGitCommit(root, target)
   if (baseSha === '' || (target !== '' && targetSha === '')) {
     throw new RouteError(400, 'invalid-revision', 'base and target must name commits')
+  }
+  // Revision-to-revision patches must not consult the current checkout's index:
+  // a file added on another branch is tracked in those revisions even when the
+  // checked-out branch does not know it.
+  if (targetSha === '') {
+    const tracked = await runCommand('git', ['ls-files', '--error-unmatch', '--', rel], root)
+    if (tracked.code !== 0) return { untracked: true, base, target, text: '', truncated: false }
   }
   let diff = await runCommand('git', [
     'diff', '--no-color', '--no-ext-diff', `-U${context}`, baseSha,
