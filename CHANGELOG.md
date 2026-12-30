@@ -6,6 +6,12 @@
 升级方式：DSH →「插件」→ 打开插件的「版本」区 →「检查更新」，或直接卸载后重新安装。
 （`link:` 本地安装不参与版本检查，拉取仓库即可。）
 
+## [0.7.4] — 2026-12-30
+
+### 修复
+
+- **Windows 桌面版找不到 DSH 自带运行时，一键安装/更新用不了**：旧逻辑只查 `~/.dsh/dsh-runtimes`，但新版桌面端把 Node 和 pnpm 放在安装目录的 `resources/runtime/primary-runtime` 下。现在优先使用启动器设置的 `DSH_PRIMARY_RUNTIME`，其次从安装目录（`DSH_INSTALL_DIR`、`process.resourcesPath` 或可执行文件旁的 `resources`）里定位 `node.exe` 与 `pnpm.cjs`，最后才回退旧的 `~/.dsh/dsh-runtimes`；Windows 桌面版的一键安装、管道包更新和手动命令都能找到运行时了。
+
 ## [0.7.3] — 2026-12-30
 
 ### 新增
