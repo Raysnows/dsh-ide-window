@@ -205,10 +205,10 @@ window.__ModuleLoader__.load({
     "gutterMenuAnnotate": "Annotate with Git blame",
     "gutterMenuUnannotate": "Close Git annotate",
     "setupTitle": "Code navigation is not ready",
-    "setupBody": "Browsing, search, Git and copying references work already; jumping, call chains and usage counts need a language server for this workspace. Pick your main language and the matching install guide appears below.",
+    "setupBody": "Browsing, search, Git and copying references work already; jumping, call chains and usage counts need a language server for this workspace. Pick your main language first — install it with one click below, and the install guide stays available if that fails.",
     "setupBodyPipeline": "Browsing, search, Git and copying references work already; jumping, call chains and usage counts depend on the DSH-side LSP pipeline packages. Update the installed pipeline packages to the running DSH version and restart to restore them (the language server itself does not need reinstalling).",
     "setupStepGuide": "Press “Copy the install guide (for an AI)” below and paste it into any AI assistant (DSH’s own conversation works). It probes this machine — OS, DSH version, profile — and installs the pipeline packages, the server and the config.",
-    "setupStepRestart": "Quit DSH completely (⌘Q / tray exit) and reopen it.",
+    "setupStepRestart": "Quit DSH completely and reopen it: use ⌘Q on macOS, or exit from the tray icon (or end the process in Task Manager) on Windows.",
     "setupCopyGuide": "Copy the install guide (for an AI)",
     "setupGuideCopied": "Copied. Paste it into any AI assistant — it installs from there.",
     "setupGuideShow": "Didn’t paste? Show the full text",
@@ -224,8 +224,24 @@ window.__ModuleLoader__.load({
     "setupDetectedDshUnknown": "Running DSH version not detected",
     "setupDetectedMissing": "Not installed",
     "setupDetectedStale": "These versions do not match the running DSH: a DSH upgrade does not upgrade them; the language server itself does not need reinstalling.",
-    "setupDetectedMissingAll": "The DSH-side pipeline packages are missing: install them with the guide below (the language server is separate).",
+    "setupDetectedMissingAll": "The DSH-side pipeline packages are missing: pick your main language and install them with one click (the language server is separate).",
     "setupDetectedRestart": "Versions match, but LSP is not mounted yet: fully quit DSH and reopen (the Host reads it at startup only).",
+    "setupDetectedNoServer": "The pipeline packages are ready, but no language server is configured: pick a main language and install it with one click.",
+    "lspInstallButton": "One-click install",
+    "lspManualInstall": "Manual install",
+    "lspManualInstallHide": "Hide guide",
+    "lspInstallBusy": "Installing…",
+    "lspInstallSuccess": "Installed. Fully quit DSH and reopen it to apply.",
+    "lspInstallErrorUnsupported": "This language cannot be installed with one click yet; use the install guide below.",
+    "lspInstallErrorLayout": "Could not detect the running DSH version or profile; use the install guide below.",
+    "lspInstallErrorRuntime": "The bundled DSH Node executable was not found, so configuration cannot be written automatically; use the install guide below.",
+    "lspInstallErrorToolchain": "A required tool (Go or clangd) is missing on this machine; use the install guide below.",
+    "lspInstallErrorStale": "The language server is still missing after the install. Copy the command and run it manually, or use the install guide below.",
+    "lspInstallErrorFailed": "Install failed. Copy the command and run it manually, or use the install guide below.",
+    "lspInstallErrorFailedDetail": "Install failed: {detail}",
+    "lspInstallErrorConfig": "Could not write the DSH language-service configuration; use the install guide below.",
+    "lspInstallErrorConfigDetail": "Could not write the DSH language-service configuration: {detail}",
+    "lspInstallErrorNetwork": "Could not reach the local install service. Try again later.",
     "setupPipelineUpdate": "Update pipeline packages",
     "setupPipelineUpdating": "Updating pipeline packages…",
     "setupPipelineUpdated": "Updated to {version}. Fully quit DSH and reopen it.",
@@ -335,7 +351,7 @@ window.__ModuleLoader__.load({
     "lspUpdateToastIgnore": "Ignore",
     "lspUpdateToastOpenFailed": "Could not open language server settings. Open Settings → Code workspace → Language servers manually.",
     "lspGuidePrefix": "Follow this guide to install or remove a language server for the DSH code workspace on this machine.",
-    "settingsLspHint": "Wire local language servers into the code workspace: click “Install” to copy an AI-ready guide; DSH must be fully restarted afterwards. Opening this page detects whether each command is installed (filesystem only, no server is started); “Connected” / “Not configured” come from the last real query.",
+    "settingsLspHint": "Wire local language servers into the code workspace: One-click install installs automatically, while Manual install shows or copies the AI-ready guide; DSH must be fully restarted afterwards. Opening this page detects whether each command is installed (filesystem only, no server is started); “Connected” / “Not configured” come from the last real query.",
     "settingsLspInstall": "Install",
     "settingsLspRemove": "Remove",
     "settingsLspClose": "Close",
@@ -354,7 +370,7 @@ window.__ModuleLoader__.load({
     "lspPromptBody": "This file’s language has no language server wired into DSH yet, so double-click and ⌘+click cannot answer.",
     "lspPromptStepGuide": "① Copy the install guide and hand it to any AI assistant (DSH’s own conversation works).",
     "lspPromptCopy": "Copy install guide (for an AI)",
-    "lspPromptStepSettings": "② Or open “Settings → Code workspace → Language servers” and click “Install” for this language.",
+    "lspPromptStepSettings": "② Or open “Settings → Code workspace → Language servers” and click “One-click install” or “Manual install” for this language.",
     "treeLocate": "Locate the open file",
     "gestureAltWin": "Alt+Click",
     "paletteActionDiagnostics": "Copy diagnostics",
@@ -1124,10 +1140,10 @@ window.__ModuleLoader__.load({
     "gutterMenuAnnotate": "使用 Git 追溯注解",
     "gutterMenuUnannotate": "关闭 Git 追溯注解",
     "setupTitle": "代码导航未就绪",
-    "setupBody": "浏览、搜索、Git、复制引用都能用；跳转、调用链、用法计数需要先给这个工作区装一个语言服务。先选一个主语言，下面会给出对应的安装引导。",
+    "setupBody": "浏览、搜索、Git、复制引用都能用；跳转、调用链、用法计数需要先给这个工作区装一个语言服务。先选一个主语言，下面可以一键安装，安装失败时仍可使用安装引导。",
     "setupBodyPipeline": "浏览、搜索、Git、复制引用都能用；跳转、调用链、用法计数依赖 DSH 侧的 LSP 管道包。把已安装的管道包更新到当前 DSH 版本，重启后即可恢复（语言服务器本体不用重装）。",
     "setupStepGuide": "点下面「复制安装引导（给 AI）」，把内容贴给任意 AI 助手（贴进 DSH 的对话也行）——它会探测这台机器的系统、DSH 版本和 profile，装好管道包、服务器和配置。",
-    "setupStepRestart": "完全退出 DSH（⌘Q / 托盘退出）再打开即可。",
+    "setupStepRestart": "完全退出 DSH 再打开即可：macOS 按 ⌘Q，Windows 从托盘图标退出（或在任务管理器结束进程）。",
     "setupCopyGuide": "复制安装引导（给 AI）",
     "setupGuideCopied": "已复制。粘贴给任意 AI 助手即可，它会照着装完。",
     "setupGuideShow": "没粘上？显示全文",
@@ -1143,8 +1159,24 @@ window.__ModuleLoader__.load({
     "setupDetectedDshUnknown": "当前 DSH 版本未检测到",
     "setupDetectedMissing": "未安装",
     "setupDetectedStale": "版本与当前 DSH 不一致：DSH 升级后它们不会跟着升；语言服务器本体不用重装。",
-    "setupDetectedMissingAll": "DSH 侧还没有装管道包：按下面的引导安装（语言服务器本体另算）。",
+    "setupDetectedMissingAll": "DSH 侧还没有装管道包：选好主语言后可以一键安装（语言服务器本体另算）。",
     "setupDetectedRestart": "版本已对齐，但 LSP 还没挂载：完全退出 DSH 再打开（宿主只在启动时读取）。",
+    "setupDetectedNoServer": "管道包已就绪，但还没有配置语言服务：选一个主语言一键安装即可。",
+    "lspInstallButton": "一键安装",
+    "lspManualInstall": "手动安装",
+    "lspManualInstallHide": "收起引导",
+    "lspInstallBusy": "正在安装…",
+    "lspInstallSuccess": "安装完成，完全退出 DSH 再打开即可生效。",
+    "lspInstallErrorUnsupported": "这个语言暂不支持一键安装，请使用下面的安装引导。",
+    "lspInstallErrorLayout": "无法识别当前 DSH 版本或 profile，请使用下面的安装引导。",
+    "lspInstallErrorRuntime": "找不到 DSH 自带的 Node，无法自动配置；请使用下面的安装引导。",
+    "lspInstallErrorToolchain": "本机缺少必要工具（Go 或 clangd），无法一键安装；请使用下面的安装引导。",
+    "lspInstallErrorStale": "安装后仍未找到语言服务，请复制命令手动执行，或使用下面的安装引导。",
+    "lspInstallErrorFailed": "安装失败，请复制命令手动执行，或使用下面的安装引导。",
+    "lspInstallErrorFailedDetail": "安装失败：{detail}",
+    "lspInstallErrorConfig": "无法写入 DSH 的语言服务配置，请使用下面的安装引导。",
+    "lspInstallErrorConfigDetail": "无法写入 DSH 的语言服务配置：{detail}",
+    "lspInstallErrorNetwork": "无法连接本机安装服务，请稍后重试。",
     "setupPipelineUpdate": "一键更新管道包",
     "setupPipelineUpdating": "正在更新管道包…",
     "setupPipelineUpdated": "已更新到 {version}，完全退出 DSH 再打开即可。",
@@ -1254,7 +1286,7 @@ window.__ModuleLoader__.load({
     "lspUpdateToastIgnore": "忽略",
     "lspUpdateToastOpenFailed": "无法打开语言服务设置，请手动前往 设置 → 代码工作区 → 语言服务",
     "lspGuidePrefix": "请按下面的引导，帮我在当前这台机器上安装或卸载 DSH 代码工作区的语言服务。",
-    "settingsLspHint": "给代码工作区接本地语言服务器：点「安装」复制一段给 AI 的引导，装完要完全退出 DSH 再打开。打开这一页会自动检测命令装没装（只查文件，不启动服务器）；「已连接 / 未配置」来自最近一次真实查询。",
+    "settingsLspHint": "给代码工作区接本地语言服务器：点「一键安装」自动安装，点「手动安装」查看或复制给 AI 的引导；装完要完全退出 DSH 再打开。打开这一页会自动检测命令装没装（只查文件，不启动服务器）；「已连接 / 未配置」来自最近一次真实查询。",
     "settingsLspInstall": "安装",
     "settingsLspRemove": "卸载",
     "settingsLspClose": "收起",
@@ -1273,7 +1305,7 @@ window.__ModuleLoader__.load({
     "lspPromptBody": "这个文件的语言还没有在 DSH 里接入语言服务，双击、⌘+单击都拿不到语义结果。",
     "lspPromptStepGuide": "① 复制安装引导，交给任意 AI 助手（贴进 DSH 的对话也行）",
     "lspPromptCopy": "复制安装引导（给 AI）",
-    "lspPromptStepSettings": "② 也可以到「设置 → 代码工作区 → 语言服务」里点对应语言的「安装」",
+    "lspPromptStepSettings": "② 也可以到「设置 → 代码工作区 → 语言服务」里点对应语言的「一键安装」或「手动安装」",
     "treeLocate": "定位到当前文件",
     "gestureAltWin": "Alt+单击",
     "paletteActionDiagnostics": "复制诊断信息",
@@ -15888,7 +15920,9 @@ function IdeSetupDetected(pipeline, tr) {
         ? h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedMissingAll'))
         : pipeline.mounted === true
           ? null
-          : h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedRestart')),
+          : Array.isArray(pipeline.servers) && pipeline.servers.length === 0
+            ? h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedNoServer'))
+            : h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedRestart')),
   ])
 }
 
@@ -15928,15 +15962,21 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
   // 管道包结果与更新状态：版本不一致时直接一键更新，不再把安装引导当主流程。
   const [pipelineNow, setPipelineNow] = useState(pipeline)
   const [pipelineUpdate, setPipelineUpdate] = useState({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+  const [langInstall, setLangInstall] = useState({ busy: false, done: false, error: '', command: '', copied: false })
+  const [manualGuideOpen, setManualGuideOpen] = useState(false)
   const [guideFallback, setGuideFallback] = useState(false)
   React.useEffect(() => {
     setPipelineNow(pipeline)
     setPipelineUpdate({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+    setLangInstall({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     setGuideFallback(false)
   }, [pipeline])
   if (open !== true) return null
   const updatable = ideLspPipelineUpdatable(pipelineNow)
   const aligned = ideLspPipelineAligned(pipelineNow)
+  const hasServers = Array.isArray(pipelineNow?.servers) && pipelineNow.servers.length > 0
+  const pipelineUpdating = updatable && pipelineUpdate.done !== true
   const entry = lang === '' || lang === 'java' || lang === 'other'
     ? undefined
     : IDE_LSP_SERVERS.find((item) => item.id === lang)
@@ -15946,6 +15986,8 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
   const prefix = lang === 'java' ? tr('setupGuidePrefix') : tr('lspGuidePrefix')
   const pickLanguage = (id) => {
     setLang(id)
+    setLangInstall({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     setCopyState('')
     setShowManual(false)
   }
@@ -16004,6 +16046,36 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         command: typeof result.command === 'string' ? result.command : '',
         copied: false,
       })
+    })
+  }
+  const runLangInstall = () => {
+    if (langInstall.busy === true || lang === '' || lang === 'other') return
+    setLangInstall({ busy: true, done: false, error: '', command: '', copied: false })
+    void ideLspInstallQuery(lang).then((result) => {
+      if (result.ok === true) {
+        const value = result.value ?? {}
+        if (value.pipeline !== null && typeof value.pipeline === 'object') {
+          setPipelineNow((previous) => ({
+            ...(previous ?? {}),
+            ...value.pipeline,
+            servers: Array.isArray(value.servers)
+              ? value.servers
+              : Array.isArray(value.pipeline.servers) ? value.pipeline.servers : (previous?.servers ?? []),
+          }))
+        }
+        setLangInstall({ busy: false, done: true, error: '', command: '', copied: false })
+        setManualGuideOpen(false)
+        return
+      }
+      setLangInstall({
+        busy: false,
+        done: false,
+        error: ideLspInstallErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
+      // 安装失败时自动展开原来的复制安装引导，用户也可以再用「收起引导」收起。
+      setManualGuideOpen(true)
     })
   }
   const chooser = h('div', { key: 'choose', className: 'iw-setup-choose' }, [
@@ -16126,9 +16198,31 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     ? h('div', { key: 'pipeline-done', className: 'iw-setup-status success', role: 'status' },
       tr('setupPipelineUpdated', { version: pipelineUpdate.to }))
     : null
-  const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)
-  // 这组管道包过期时正文不再说「先选一个主语言」——主操作已经换成一键更新。
-  const pipelineFlow = updatable || aligned || pipelineUpdate.done === true || pipelineUpdate.error !== ''
+  const langInstallFailed = langInstall.error === ''
+    ? null
+    : h('div', { key: 'install-error', className: 'iw-setup-pipeline' }, [
+      h('div', { key: 'error', className: 'iw-setup-status failed', role: 'status' }, langInstall.error),
+      langInstall.command === '' ? null : h('div', { key: 'cmd', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, langInstall.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const copied = ideCopyToClipboard(langInstall.command)
+            setLangInstall((previous) => ({ ...previous, copied }))
+          },
+        }, langInstall.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+    ])
+  const langInstallDone = langInstall.done === true
+    ? h('div', { key: 'install-done', className: 'iw-setup-status success', role: 'status' }, tr('lspInstallSuccess'))
+    : null
+  const showLanguageUI = langInstall.done !== true && (pipelineUpdating ? guideFallback : (!aligned || !hasServers))
+  // 平时只展示一键安装 + 手动安装两个按钮；复制安装引导由「手动安装」展开，安装失败时自动展开。
+  const showInstallGuide = showLanguageUI && lang !== '' && lang !== 'other' && (pipelineUpdating || manualGuideOpen)
+  // 只有管道包过期时才用管道包文案；只缺语言服务时正文继续引导选主语言。
+  const pipelineFlow = pipelineUpdating || pipelineUpdate.error !== ''
   return h('div', {
     key: 'backdrop',
     className: 'iw-setup-backdrop',
@@ -16146,15 +16240,19 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     IdeSetupDetected(pipelineNow, tr),
     pipelineBlock,
     pipelineDone,
-    showGuide ? chooser : null,
-    showGuide
+    langInstallFailed,
+    langInstallDone,
+    showLanguageUI ? chooser : null,
+    showLanguageUI && lang !== ''
       ? (lang === '' ? null
         : lang === 'other'
           ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
-          : h(React.Fragment, { key: 'guide' }, [
-            h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
-            serverNote,
-          ]))
+          : showInstallGuide
+            ? h(React.Fragment, { key: 'guide' }, [
+              h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
+              serverNote,
+            ])
+            : null)
       : null,
     still === true
       ? h('div', { key: 'still', className: 'iw-setup-still' }, tr('setupStill'))
@@ -16164,7 +16262,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         key: 'check',
         type: 'button',
         className: 'iw-btn',
-        disabled: busy === true || pipelineUpdate.busy === true,
+        disabled: busy === true || pipelineUpdate.busy === true || langInstall.busy === true,
         onClick: onCheck,
       }, busy === true ? tr('setupChecking') : tr('setupRecheck')),
       h('button', {
@@ -16174,7 +16272,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         onClick: onClose,
       }, tr('setupClose')),
       // 主操作固定在右下角，并用 DSH 的实心主按钮样式，避免用户漏看这一行的小按钮。
-      updatable && pipelineUpdate.done !== true
+      pipelineUpdating
         ? h('button', {
           key: 'pipeline-update',
           type: 'button',
@@ -16183,6 +16281,25 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
           'aria-busy': pipelineUpdate.busy === true ? 'true' : undefined,
           onClick: runPipelineUpdate,
         }, pipelineUpdate.busy === true ? tr('setupPipelineUpdating') : tr('setupPipelineUpdate'))
+        : null,
+      !pipelineUpdating && showLanguageUI && lang !== '' && lang !== 'other'
+        ? h('button', {
+          key: 'lang-manual',
+          type: 'button',
+          className: 'iw-btn',
+          'aria-expanded': showInstallGuide ? 'true' : 'false',
+          onClick: () => setManualGuideOpen((previous) => !previous),
+        }, showInstallGuide ? tr('lspManualInstallHide') : tr('lspManualInstall'))
+        : null,
+      !pipelineUpdating && showLanguageUI && lang !== '' && lang !== 'other'
+        ? h('button', {
+          key: 'lang-install',
+          type: 'button',
+          className: 'iw-btn iw-setup-cta',
+          disabled: langInstall.busy === true || busy === true,
+          'aria-busy': langInstall.busy === true ? 'true' : undefined,
+          onClick: runLangInstall,
+        }, langInstall.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton'))
         : null,
     ]),
     // 菜单渲染在卡片最后（fixed 定位），后出现才压得住前面的内容。
@@ -20653,6 +20770,7 @@ const IDE_JAVA_LSP_ENTRY = {
   exts: '.java',
   extHint: '.java',
   bin: 'dsh-lsp-java',
+  guide: 'navigation',
   // 卸载引导不使用这份片段，但共用 ideLspGuide 时它会参与占位符替换。
   yaml: '',
   removeGuide: 'lsp-java-remove',
@@ -20662,7 +20780,17 @@ const IDE_JAVA_LSP_ENTRY = {
  * 支持版本检查与一键更新的语言服务，顺序与宿主白名单一致。
  * 它们都是 npm 上的 dsh-lsp-* 服务；目录里的其他服务器仍走手动安装。
  */
-const IDE_LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
+const IDE_LSP_UPDATE_PACKAGES = [
+  'dsh-lsp-java',
+  'dsh-lsp-php',
+  'dsh-lsp-kotlin',
+  'typescript-language-server',
+  'pyright',
+  'bash-language-server',
+  'vscode-langservers-extracted',
+]
+/** 进入工作区时自动提示更新的仍是原来的 Java / PHP / Kotlin，避免第一次进入就发太多 registry 请求。 */
+const IDE_LSP_UPDATE_NOTICE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
 
 /** 用一个语言 id 找它对应的服务器条目。 */
 function ideLspServerOfLang(lang) {
@@ -20854,6 +20982,58 @@ function ideLspUpdateErrorText(result, tr, packageName = 'dsh-lsp-java') {
   return String(result?.error ?? 'failed')
 }
 
+/**
+ * 请宿主一键安装一个语言服务：对齐管道包、装服务器、写 profile 配置。
+ * 失败时由调用方保留/展开安装引导。
+ */
+async function ideLspInstallQuery(language) {
+  const base = typeof document !== 'undefined' && typeof document.baseURI === 'string'
+    ? document.baseURI
+    : 'http://dsh.internal/'
+  try {
+    const response = await fetch(new URL('dsh-ide/lsp-install', base).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(ideSessionBody({ language })),
+    })
+    const parsed = await response.json().catch(() => null)
+    if (parsed === null) return { ok: false, error: `http-${response.status}`, code: '', details: {}, command: '' }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: parsed.error?.message ?? parsed.error?.code ?? 'failed',
+        code: typeof parsed.error?.code === 'string' ? parsed.error.code : '',
+        details: parsed.error?.details ?? {},
+        command: typeof parsed.error?.command === 'string' ? parsed.error.command : '',
+      }
+    }
+    return { ok: true, value: parsed.value ?? {} }
+  } catch (error) {
+    void error
+    return { ok: false, error: 'network', code: 'network', details: {}, command: '' }
+  }
+}
+
+/** 一键安装的失败文案：能按宿主失败码翻的就翻，管道包失败复用已有翻译。 */
+function ideLspInstallErrorText(result, tr) {
+  const code = typeof result?.code === 'string' ? result.code : ''
+  const message = String(result?.error ?? '').trim()
+  if (code.startsWith('lsp-pipeline-')) return ideLspPipelineUpdateErrorText(result, tr)
+  if (code === 'lsp-install-unsupported') return tr('lspInstallErrorUnsupported')
+  if (code === 'lsp-install-layout-missing') return tr('lspInstallErrorLayout')
+  if (code === 'lsp-install-runtime-missing') return tr('lspInstallErrorRuntime')
+  if (code === 'lsp-install-toolchain-missing') return tr('lspInstallErrorToolchain')
+  if (code === 'lsp-install-stale') return tr('lspInstallErrorStale')
+  if (code === 'lsp-install-failed') {
+    return message === '' ? tr('lspInstallErrorFailed') : tr('lspInstallErrorFailedDetail', { detail: message })
+  }
+  if (code === 'lsp-config-unavailable' || code === 'lsp-config-failed') {
+    return message === '' ? tr('lspInstallErrorConfig') : tr('lspInstallErrorConfigDetail', { detail: message })
+  }
+  if (code === 'network') return tr('lspInstallErrorNetwork')
+  return message === '' ? tr('lspInstallErrorFailed') : message
+}
+
 /** 版本行的文字：已装 → 最新 / 已是最新 / 未安装。 */
 function ideLspUpdateText(status, tr) {
   if (status === null || status === undefined) return tr('settingsLspUnknown')
@@ -21011,6 +21191,15 @@ function IdeLspServersGroup({ tr, store }) {
       [packageName]: { ...previous[packageName], ...change(previous[packageName]) },
     }))
   }, [])
+  // 语言服务的一键安装状态，按语言 id 记；失败时保留并展开该语言的安装引导。
+  const [installs, setInstalls] = React.useState({})
+  const installOf = (id) => installs[id] ?? { busy: false, done: false, message: '', command: '', copied: false }
+  const patchInstall = React.useCallback((id, change) => {
+    setInstalls((previous) => {
+      const base = previous[id] ?? { busy: false, done: false, message: '', command: '', copied: false }
+      return { ...previous, [id]: { ...base, ...change(base) } }
+    })
+  }, [])
   const checkUpdate = React.useCallback(async (packageName) => {
     patchUpdate(packageName, () => ({ loading: true }))
     const result = await ideLspUpdateQuery('status', packageName)
@@ -21100,6 +21289,43 @@ function IdeLspServersGroup({ tr, store }) {
         ]),
     ]
   }
+  const installFeedbackOf = (entry) => {
+    const current = installOf(entry.id)
+    if (current.message === '') return []
+    return [
+      h('div', { key: 'install-message', className: 'iw-gesture-hint' }, current.message),
+      current.command === '' ? null : h('div', { key: 'install-command', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, current.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const done = ideCopyToClipboard(current.command)
+            patchInstall(entry.id, () => ({ copied: done }))
+          },
+        }, current.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+    ]
+  }
+  const installControlsOf = (entry) => {
+    const current = installOf(entry.id)
+    return [
+      h('button', {
+        key: 'install-once',
+        type: 'button',
+        className: 'iw-btn primary',
+        disabled: current.busy === true,
+        onClick: () => void runInstall(entry),
+      }, current.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton')),
+      h('button', {
+        key: 'install-manual',
+        type: 'button',
+        className: 'iw-btn',
+        onClick: () => openGuide(entry, 'install'),
+      }, tr('lspManualInstall')),
+    ]
+  }
   const openGuide = (entry, action) => {
     setGuide({ id: entry.id, action })
     setCopyState('')
@@ -21111,6 +21337,26 @@ function IdeLspServersGroup({ tr, store }) {
       return
     }
     setCopyState(ideCopyToClipboard(`${tr('lspGuidePrefix')}\n\n${text}`) ? 'done' : 'failed')
+  }
+  const runInstall = async (entry) => {
+    if (installOf(entry.id).busy) return
+    patchInstall(entry.id, () => ({ busy: true, done: false, message: '', command: '', copied: false }))
+    const result = await ideLspInstallQuery(entry.id)
+    if (result.ok === true) {
+      patchInstall(entry.id, () => ({ busy: false, done: true, message: tr('lspInstallSuccess'), command: '', copied: false }))
+      if (guide !== null && guide.id === entry.id) setGuide(null)
+      if (IDE_LSP_UPDATE_PACKAGES.includes(entry.server)) void checkUpdate(entry.server)
+      void runDetect([entry])
+      return
+    }
+    patchInstall(entry.id, () => ({
+      busy: false,
+      done: false,
+      message: ideLspInstallErrorText(result, tr),
+      command: typeof result.command === 'string' ? result.command : '',
+      copied: false,
+    }))
+    openGuide(entry, 'install')
   }
   const rowStateOf = (entry) => {
     const status = ideLspStateOf(entry, known, detect.results)
@@ -21175,6 +21421,7 @@ function IdeLspServersGroup({ tr, store }) {
   }
   // Java 的服务器是插件默认装的那一个：放进同一个列表，带版本检查、一键更新和已安装后的卸载入口。
   const javaUpdate = updates['dsh-lsp-java']
+  const javaStatusLoaded = javaUpdate.status !== null && javaUpdate.status !== undefined
   const javaInstalled = (javaUpdate.status?.installed ?? '') !== ''
   const javaRow = h('div', { key: 'java', className: 'iw-lsp-row iw-lsp-java' }, [
     h('div', { key: 'head', className: 'iw-lsp-head' }, [
@@ -21186,6 +21433,7 @@ function IdeLspServersGroup({ tr, store }) {
       }, updateTextOf('dsh-lsp-java')),
       h('div', { key: 'actions', className: 'iw-lsp-actions' }, [
         ...updateControlsOf('dsh-lsp-java'),
+        ...(javaStatusLoaded && !javaInstalled ? installControlsOf(IDE_JAVA_LSP_ENTRY) : []),
         javaInstalled ? h('button', {
           key: 'remove',
           type: 'button',
@@ -21195,6 +21443,7 @@ function IdeLspServersGroup({ tr, store }) {
       ]),
     ]),
     ...updateFeedbackOf('dsh-lsp-java'),
+    ...installFeedbackOf(IDE_JAVA_LSP_ENTRY),
     guideNodeOf(IDE_JAVA_LSP_ENTRY),
   ])
 
@@ -21232,12 +21481,7 @@ function IdeLspServersGroup({ tr, store }) {
               disabled: detect.pending[entry.id] === true,
               onClick: () => void runDetect([entry]),
             }, detect.pending[entry.id] === true ? tr('settingsLspDetecting') : tr('settingsLspDetect')),
-            installed ? null : h('button', {
-              key: 'install',
-              type: 'button',
-              className: 'iw-btn',
-              onClick: () => openGuide(entry, 'install'),
-            }, tr('settingsLspInstall')),
+            ...(installed ? [] : installControlsOf(entry)),
             h('button', {
               key: 'remove',
               type: 'button',
@@ -21248,6 +21492,7 @@ function IdeLspServersGroup({ tr, store }) {
         ]),
         h('div', { key: 'desc', className: 'iw-lsp-desc' }, `${entry.start} · ${entry.exts}`),
         ...(showUpdate ? updateFeedbackOf(entry.server) : []),
+        ...installFeedbackOf(entry),
         guideNodeOf(entry),
       ])
     }),
@@ -21272,11 +21517,36 @@ function IdeLspServersGroup({ tr, store }) {
 function IdeLspPromptDialog({ tr, store, state, onClose }) {
   const [copyState, setCopyState] = React.useState('')
   const [showManual, setShowManual] = React.useState(false)
+  const [installState, setInstallState] = React.useState({ busy: false, done: false, error: '', command: '', copied: false })
+  const [manualGuideOpen, setManualGuideOpen] = React.useState(false)
   const prompt = state.lspPrompt ?? null
+  React.useEffect(() => {
+    setInstallState({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
+  }, [prompt?.id])
   if (prompt === null) return null
   const entry = IDE_LSP_SERVERS.find((item) => item.id === prompt.id)
   if (entry === undefined) return null
   const guide = ideLspGuide(entry, 'install', tr)
+  const runInstall = () => {
+    if (installState.busy === true) return
+    setInstallState({ busy: true, done: false, error: '', command: '', copied: false })
+    void ideLspInstallQuery(entry.id).then((result) => {
+      if (result.ok === true) {
+        setInstallState({ busy: false, done: true, error: '', command: '', copied: false })
+        setManualGuideOpen(false)
+        return
+      }
+      setInstallState({
+        busy: false,
+        done: false,
+        error: ideLspInstallErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
+      setManualGuideOpen(true)
+    })
+  }
   const copy = () => {
     if (guide === '') {
       setCopyState('failed')
@@ -21287,6 +21557,8 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
   const close = () => {
     setCopyState('')
     setShowManual(false)
+    setInstallState({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     onClose()
   }
   return h('div', {
@@ -21303,13 +21575,36 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
   }, [
     h('div', { key: 'title', className: 'iw-setup-title' }, `${tr('lspPromptTitle')}: ${entry.languages}`),
     h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr('lspPromptBody'))),
-    h('ol', { key: 'steps', className: 'iw-setup-steps' }, [
+    installState.error === '' ? null : h('div', {
+      key: 'install-error',
+      className: 'iw-setup-status failed',
+      role: 'status',
+    }, installState.error),
+    installState.done === true ? h('div', {
+      key: 'install-done',
+      className: 'iw-setup-status success',
+      role: 'status',
+    }, tr('lspInstallSuccess')) : null,
+    installState.command === '' ? null : h('div', { key: 'install-command', className: 'iw-lsp-cmd' }, [
+      h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, installState.command),
+      h('button', {
+        key: 'copy-command',
+        type: 'button',
+        className: 'iw-btn',
+        onClick: () => {
+          const copied = ideCopyToClipboard(installState.command)
+          setInstallState((previous) => ({ ...previous, copied }))
+        },
+      }, installState.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+    ]),
+    // 通过「手动安装」展开原来的复制安装引导；安装失败时也会自动展开。
+    manualGuideOpen ? h('ol', { key: 'steps', className: 'iw-setup-steps' }, [
       h('li', { key: 's1' }, [
         tr('lspPromptStepGuide'),
         h('div', { key: 'action', className: 'iw-setup-step-action' }, h('button', {
           key: 'copy',
           type: 'button',
-          className: 'iw-btn primary',
+          className: 'iw-btn',
           onClick: copy,
         }, tr('lspPromptCopy'))),
         copyState === '' ? null : h('div', {
@@ -21333,9 +21628,24 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
         }) : null,
       ]),
       h('li', { key: 's2' }, tr('lspPromptStepSettings')),
-    ]),
+    ]) : null,
     h('div', { key: 'actions', className: 'iw-setup-actions' }, [
-      h('button', { key: 'close', type: 'button', className: 'iw-btn primary', onClick: close }, tr('setupClose')),
+      installState.done === true ? null : h('button', {
+        key: 'manual-install',
+        type: 'button',
+        className: 'iw-btn',
+        'aria-expanded': manualGuideOpen ? 'true' : 'false',
+        onClick: () => setManualGuideOpen((previous) => !previous),
+      }, manualGuideOpen ? tr('lspManualInstallHide') : tr('lspManualInstall')),
+      installState.done === true ? null : h('button', {
+        key: 'install',
+        type: 'button',
+        className: 'iw-btn iw-setup-cta',
+        disabled: installState.busy === true,
+        'aria-busy': installState.busy === true ? 'true' : undefined,
+        onClick: runInstall,
+      }, installState.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton')),
+      h('button', { key: 'close', type: 'button', className: 'iw-btn', onClick: close }, tr('setupClose')),
     ]),
   ]))
 }
@@ -26209,6 +26519,9 @@ function ideLspPipelineOf(value) {
     profile: typeof value.profile === 'string' ? value.profile : '',
     stale: value.stale === true,
     packages,
+    servers: Array.isArray(value.servers)
+      ? value.servers.filter((entry) => typeof entry === 'string' && entry !== '')
+      : [],
   }
 }
 
@@ -34188,7 +34501,7 @@ function apply(ctx) {
   function checkLspUpdateOnEntry() {
     if (lspUpdateChecked) return
     lspUpdateChecked = true
-    void Promise.all(IDE_LSP_UPDATE_PACKAGES.map(async (packageName) => {
+    void Promise.all(IDE_LSP_UPDATE_NOTICE_PACKAGES.map(async (packageName) => {
       const result = await ideLspUpdateQuery('status', packageName)
       return { packageName, result }
     })).then((entries) => {

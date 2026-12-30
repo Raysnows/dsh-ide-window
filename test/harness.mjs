@@ -2927,8 +2927,8 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
   check(updateToast?.name === 'shell.overlay' && updateToast?.component?.name === 'IdeLspUpdateToast',
     'the language-service update toast is mounted at shell level for every page')
   check(bundle.includes('checkLspUpdateOnEntry()')
-    && bundle.includes("const IDE_LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']")
-    && bundle.includes('Promise.all(IDE_LSP_UPDATE_PACKAGES.map(async (packageName) =>')
+    && bundle.includes("const IDE_LSP_UPDATE_NOTICE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']")
+    && bundle.includes('Promise.all(IDE_LSP_UPDATE_NOTICE_PACKAGES.map(async (packageName) =>')
     && bundle.includes("ideLspUpdateQuery('status', packageName)")
     && bundle.includes('ideLspUpdateReplyOf(entry.packageName, entry.result)')
     && bundle.includes('value.updateAvailable !== true')
@@ -2968,7 +2968,7 @@ check(mode.record.selected === 'dsh-ide-window:code', 'open selects the code pan
     && lspGroupSource.includes("current.loading ? tr('settingsLspChecking') : tr('settingsLspCheck')")
     && lspGroupSource.includes("current.busy ? tr('settingsLspUpdating') : tr('settingsLspUpdate')"),
   'Java always and installed PHP/Kotlin rows share the same Check for updates and Update buttons')
-  check(/const installed = detect\.results\[entry\.id\]\?\.found === true[\s\S]*?showUpdate \? null : h\('button', \{\s*key: 'detect'[\s\S]*?installed \? null : h\('button', \{\s*key: 'install'/.test(lspGroupSource),
+  check(/const installed = detect\.results\[entry\.id\]\?\.found === true[\s\S]*?showUpdate \? null : h\('button', \{\s*key: 'detect'[\s\S]*?\.\.\.\(installed \? \[\] : installControlsOf\(entry\)\)/.test(lspGroupSource),
     'installed rows hide Install, and rows with Check for updates hide Detect')
   check(lspGroupSource.includes("onClick: () => openGuide(IDE_JAVA_LSP_ENTRY, 'remove')")
     && lspGroupSource.includes("const javaInstalled = (javaUpdate.status?.installed ?? '') !== ''")
@@ -6007,14 +6007,54 @@ console.log('\nLSP 管道包：版本不一致时一键更新')
   check(cssText.includes('.iw-btn.iw-setup-cta') && cssText.includes('--dsw-alias-button-primary-fill')
     && cssText.includes('--dsw-alias-label-primary-foreground'),
   '一键更新用 DSH 主按钮的实心样式，看起来是一个明确的主操作')
-  check(dialogSource.includes('const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)'),
-    '管道包过期时默认收起安装引导，只在用户主动展开时显示')
+  check(dialogSource.includes('const showLanguageUI = langInstall.done !== true && (pipelineUpdating ? guideFallback : (!aligned || !hasServers))')
+    && dialogSource.includes("const showInstallGuide = showLanguageUI && lang !== '' && lang !== 'other' && (pipelineUpdating || manualGuideOpen)")
+    && dialogSource.includes("key: 'lang-manual'") && dialogSource.includes('lspManualInstall'),
+  '正常展示一键安装和手动安装两个按钮；手动安装或安装失败才展开复制安装引导')
   const alignedOf = new Function(`${sourceFunction('ideLspPipelineAligned', '68-grep.js')}\nreturn ideLspPipelineAligned`)()
   check(alignedOf({ ...base, stale: false, packages: base.packages.map((entry) => ({ ...entry, version: entry.version === '' ? '' : '0.4.1-alpha.1' })) }) === true,
     '必需的管道包已对齐、可选包未装时视为已对齐')
   check(alignedOf({ ...base, stale: false, packages: base.packages.map((entry, index) => ({ ...entry, version: index === 1 ? '' : '0.4.1-alpha.1' })) }) === false,
     '少一个必需管道包时不视为已对齐，仍然给安装引导')
   check(alignedOf({ ...base, stale: false }) === false, '版本仍不一致时不视为已对齐')
+
+  const pipelineOf = new Function(`${sourceFunction('ideLspPipelineOf', '68-grep.js')}\nreturn ideLspPipelineOf`)()
+  const parsedPipeline = pipelineOf({ mounted: false, dsh: '0.4.1-alpha.1', profile: '/p', stale: false, packages: [], servers: ['java', 'python', 7] })
+  check(parsedPipeline.servers.join(',') === 'java,python', '管道包报告带出已配置的语言服务列表')
+
+  const installErrorOf = new Function(`
+    ${sourceFunction('ideLspPipelineUpdateErrorText', '68-grep.js')}
+    ${sourceFunction('ideLspInstallErrorText', '57-lsp-servers.js')}
+    return ideLspInstallErrorText
+  `)()
+  const installSeen = []
+  const installTr = (key, args) => {
+    installSeen.push([key, args])
+    return key
+  }
+  check(installErrorOf({ code: 'lsp-install-toolchain-missing' }, installTr) === 'lspInstallErrorToolchain',
+    '一键安装缺少工具链时按当前语言提示')
+  check(installErrorOf({ code: 'lsp-install-failed', error: 'npm EACCES' }, installTr) === 'lspInstallErrorFailedDetail'
+    && JSON.stringify(installSeen.at(-1)?.at(1)).includes('npm EACCES'), '一键安装失败会带上真实诊断')
+  check(installErrorOf({ code: 'lsp-pipeline-update-failed', error: 'ERR_PNPM_FETCH_404' }, installTr).startsWith('setupPipelineErrorFailedDetail'),
+    '一键安装中的管道包失败复用已有翻译')
+  check(installErrorOf({ code: 'lsp-config-failed', error: 'locked' }, installTr) === 'lspInstallErrorConfigDetail',
+    '写配置失败按配置失败提示')
+
+  const dialogSourceNow = sourceFunction('IdeSetupDialog', '40-panel.js')
+  check(dialogSourceNow.includes('ideLspInstallQuery(lang)') && dialogSourceNow.includes("key: 'lang-install'")
+    && dialogSourceNow.includes('setLangInstall') && dialogSourceNow.includes("key: 'lang-manual'"),
+  '弹窗有语言服务的一键安装和手动安装按钮')
+  check(sourceFunction('IdeSetupDetected', '40-panel.js').includes('setupDetectedNoServer'),
+    '管道包已对齐但没有语言服务时，检测区提示去安装')
+  const groupSourceNow = sourceFunction('IdeLspServersGroup', '57-lsp-servers.js')
+  check(groupSourceNow.includes('ideLspInstallQuery(entry.id)') && groupSourceNow.includes('installControlsOf(entry)')
+    && groupSourceNow.includes("openGuide(entry, 'install')") && groupSourceNow.includes("key: 'install-manual'"),
+  '设置页每行也提供一键安装和手动安装，失败时展开安装引导')
+  const promptSourceNow = sourceFunction('IdeLspPromptDialog', '57-lsp-servers.js')
+  check(promptSourceNow.includes('ideLspInstallQuery(entry.id)') && promptSourceNow.includes('lspInstallButton')
+    && promptSourceNow.includes("key: 'manual-install'"),
+  '点符号发现没有语言服务时，引导弹窗也提供一键安装和手动安装')
 
   const zhUpdate = JSON.parse(readFileSync(new URL('../locale/zh.json', import.meta.url), 'utf8'))
   const enUpdate = JSON.parse(readFileSync(new URL('../locale/en.json', import.meta.url), 'utf8'))
@@ -6026,6 +6066,13 @@ console.log('\nLSP 管道包：版本不一致时一键更新')
   }
   check(!zhUpdate.setupDetectedStale.includes('按下面的引导') && !/guide below/i.test(enUpdate.setupDetectedStale),
     '过期的提示不再要求用户去看安装引导')
+  for (const key of ['setupDetectedNoServer', 'lspInstallButton', 'lspManualInstall', 'lspManualInstallHide', 'lspInstallBusy', 'lspInstallSuccess',
+    'lspInstallErrorUnsupported', 'lspInstallErrorLayout', 'lspInstallErrorRuntime', 'lspInstallErrorToolchain',
+    'lspInstallErrorStale', 'lspInstallErrorFailed', 'lspInstallErrorFailedDetail', 'lspInstallErrorConfig',
+    'lspInstallErrorConfigDetail', 'lspInstallErrorNetwork']) {
+    check(typeof zhUpdate[key] === 'string' && zhUpdate[key] !== '' && typeof enUpdate[key] === 'string' && enUpdate[key] !== '',
+      `locale key ${key} exists in both`)
+  }
 }
 
 // ---- markdown 里的 mermaid 图 ----

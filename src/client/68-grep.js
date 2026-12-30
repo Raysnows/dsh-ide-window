@@ -275,6 +275,9 @@ function ideLspPipelineOf(value) {
     profile: typeof value.profile === 'string' ? value.profile : '',
     stale: value.stale === true,
     packages,
+    servers: Array.isArray(value.servers)
+      ? value.servers.filter((entry) => typeof entry === 'string' && entry !== '')
+      : [],
   }
 }
 

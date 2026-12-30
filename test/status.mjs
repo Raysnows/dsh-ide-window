@@ -10,7 +10,7 @@
  * These fixtures are the exact shapes `git status --porcelain=v1 -z` prints,
  * including the rename/copy pair whose second field has no status prefix.
  */
-import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, lspUpdateCommand, lspUpdatePackageOf, LSP_SOURCE_JAR_BUDGET_DEFAULT, LSP_PIPELINE_PACKAGES, dshRuntimeOf, lspPipelineTargetsOf, lspPipelineAddCommandOf, lspPipelineUpdateCommand } from '../index.js'
+import { parseStatus, parseBlame, doctorReport, dshLayoutOf, lspPipelineReport, parseJavaKind, parseCommitLog, parseGitRefs, logWorkspace, refsWorkspace, patchWorkspace, fileText, jarBudgetOf, relativize, grepFallback, findRipgrepUnder, ripgrepBases, compareLspVersions, shellCommandLine, shellArgv, symbolPackageOf, lspSourceJarBudgetCommand, lspUpdateCommand, lspUpdatePackageOf, lspUpdateSpecsOf, LSP_SOURCE_JAR_BUDGET_DEFAULT, LSP_PIPELINE_PACKAGES, dshRuntimeOf, lspPipelineTargetsOf, lspPipelineAddCommandOf, lspPipelineUpdateCommand, lspSetupCatalogOf, lspSetupServerConfigsOf, lspSetupToolInvocationOf, lspInstallCommand } from '../index.js'
 import { macPlatform, windowsPlatform, platform } from '../platform/index.js'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -501,6 +501,95 @@ check(relativize('C:\\ws', 'D:\\other\\A.java', windowsPlatform) === 'D:\\other\
   check(grepFallback({ query: 'findme', workspaceRoot: base, caseSensitive: true }).matches.length === 0, 'a case mismatch finds nothing')
   check(grepFallback({ query: '(', workspaceRoot: base }).matches.length === 0, 'an invalid pattern is an empty result, not a crash')
   rmSync(base, { recursive: true, force: true })
+}
+
+// ---- 语言服务一键安装与更多服务的更新 --------------------------------
+{
+  const fresh = { packages: LSP_PIPELINE_PACKAGES.map((name) => ({ name, version: '' })) }
+  check(lspPipelineTargetsOf(fresh, { installMissing: true }).join(',') === '@deepseek-ai/dsh-lsp,@deepseek-ai/dsh-lsp-stdio',
+    'language install: a fresh profile gets the two required pipeline packages')
+  check(lspPipelineTargetsOf(fresh).length === 0, 'pipeline update without install permission still refuses an empty profile')
+
+  check(lspUpdateSpecsOf('dsh-lsp-java', '1.2.3')[0] === 'dsh-lsp-java@1.2.3', 'update specs: a single server pins the latest version')
+  check(lspUpdateSpecsOf('dsh-lsp-php', '')[0] === 'dsh-lsp-php@latest', 'update specs: an unknown latest falls back to the latest tag')
+  check(lspUpdateSpecsOf('typescript-language-server', '1.2.3').join(',') === 'typescript@6,typescript-language-server@1.2.3',
+    'update specs: TypeScript updates its typescript@6 engine together with the server')
+  for (const packageName of ['pyright', 'bash-language-server', 'vscode-langservers-extracted', 'typescript-language-server']) {
+    check(lspUpdatePackageOf({ package: packageName }) === packageName, 'update whitelist: ' + packageName + ' is allowed')
+  }
+
+  const allLanguageIds = ['java', 'php', 'kotlin', 'typescript', 'python', 'shell', 'data', 'go', 'sql', 'cpp']
+  check(allLanguageIds.every((id) => lspSetupCatalogOf(id) !== undefined),
+    'one-click install: every language in the settings catalog has a setup entry')
+  check(lspSetupCatalogOf('rust') === undefined, 'one-click install: unknown languages are refused')
+  let unsupportedInstall = ''
+  try {
+    await lspInstallCommand({}, { language: 'rust' })
+  } catch (error) {
+    unsupportedInstall = error.code
+  }
+  check(unsupportedInstall === 'lsp-install-unsupported', 'one-click install: unknown languages fail before touching the host', unsupportedInstall)
+
+  const javaConfigs = lspSetupServerConfigsOf('java', { 'dsh-lsp-java': '/opt/dsh-lsp/node_modules/dsh-lsp-java' }, '/dsh/runtime/node', {})
+  check(javaConfigs.java.command === '/dsh/runtime/node'
+    && javaConfigs.java.args.join('|') === '/opt/dsh-lsp/node_modules/dsh-lsp-java/bin/dsh-lsp-java.mjs|--stdio'
+    && javaConfigs.java.extensionToLanguage['.java'] === 'java',
+  'one-click install: the Java server config points the bundled node at the installed entry', JSON.stringify(javaConfigs))
+  const tsConfigs = lspSetupServerConfigsOf('typescript', {
+    typescript: '/opt/dsh-lsp/node_modules/typescript',
+    'typescript-language-server': '/opt/dsh-lsp/node_modules/typescript-language-server',
+  }, '/dsh/runtime/node', {})
+  check(tsConfigs.typescript.args[0] === '/opt/dsh-lsp/node_modules/typescript-language-server/lib/cli.mjs'
+    && tsConfigs.typescript.initializationOptions?.tsserver?.path === '/opt/dsh-lsp/node_modules/typescript/lib/tsserver.js'
+    && tsConfigs.typescript.extensionToLanguage['.tsx'] === 'typescriptreact',
+  'one-click install: TypeScript pins the tsserver path and the language map', JSON.stringify(tsConfigs))
+  const dataConfigs = lspSetupServerConfigsOf('data', { 'vscode-langservers-extracted': '/opt/dsh-lsp/node_modules/vscode-langservers-extracted' }, '/dsh/runtime/node', {})
+  check(['json', 'html', 'css'].every((key) => dataConfigs[key]?.command === '/dsh/runtime/node'
+    && dataConfigs[key].args[0].endsWith(key === 'json' ? 'vscode-json-language-server' : key === 'html' ? 'vscode-html-language-server' : 'vscode-css-language-server')),
+  'one-click install: the data language servers each get their own config entry', JSON.stringify(dataConfigs))
+  const goConfigs = lspSetupServerConfigsOf('go', {}, '', { go: '/usr/local/bin/gopls' })
+  check(goConfigs.go.command === '/usr/local/bin/gopls' && goConfigs.go.args.length === 0, 'one-click install: gopls uses the installed binary directly')
+  const cppConfigs = lspSetupServerConfigsOf('cpp', {}, '', { cpp: '/usr/bin/clangd' })
+  check(cppConfigs.cpp.command === '/usr/bin/clangd' && cppConfigs.cpp.args[0] === '--background-index',
+    'one-click install: clangd keeps its background-index argument')
+
+  const winGoExe = lspSetupToolInvocationOf('C:\\Program Files\\Go\\bin\\go.exe', ['install', 'golang.org/x/tools/gopls@latest'], windowsPlatform)
+  check(winGoExe.shell === false && winGoExe.args[1] === 'golang.org/x/tools/gopls@latest' && !winGoExe.args[1].startsWith('"'),
+    'windows: go.exe is spawned directly with unquoted arguments', JSON.stringify(winGoExe))
+  const winGoCmd = lspSetupToolInvocationOf('C:\\Tools\\go.cmd', ['install', 'golang.org/x/tools/gopls@latest'], windowsPlatform)
+  check(winGoCmd.shell === true && winGoCmd.args.every((value) => value.startsWith('"') && value.endsWith('"')),
+    'windows: a go.cmd launcher is shell-spawned with every argument quoted', JSON.stringify(winGoCmd))
+  const macGo = lspSetupToolInvocationOf('/usr/local/go/bin/go', ['install', 'golang.org/x/tools/gopls@latest'], macPlatform)
+  check(macGo.shell === false && macGo.args[1] === 'golang.org/x/tools/gopls@latest', 'macOS: go is spawned directly without shell quoting', JSON.stringify(macGo))
+
+  let missingPackage = ''
+  try {
+    lspSetupServerConfigsOf('java', {}, '/dsh/runtime/node', {})
+  } catch (error) {
+    missingPackage = error.code
+  }
+  check(missingPackage === 'lsp-install-stale', 'one-click install: building a config without the package directory is refused', missingPackage)
+
+  const serverConfigEditor = {
+    entries: () => [{
+      options: {
+        id: 'lsp-stdio',
+        name: '@deepseek-ai/dsh-lsp-stdio',
+        config: {
+          servers: {
+            java: { command: 'node', extensionToLanguage: { '.java': 'java' } },
+            python: { command: 'node' },
+          },
+        },
+      },
+      fiber: {},
+    }],
+  }
+  const withServers = lspPipelineReport({
+    get: (name) => (name === 'configEditor' ? serverConfigEditor : undefined),
+  }, ['node'])
+  check(withServers.servers.includes('java') && withServers.servers.includes('python'),
+    'pipeline report: configured language servers travel with the doctor result', JSON.stringify(withServers.servers))
 }
 
 console.log('\ndsh-lsp-java 版本比较：设置页的「有更新」靠它')

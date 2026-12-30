@@ -238,7 +238,9 @@ function IdeSetupDetected(pipeline, tr) {
         ? h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedMissingAll'))
         : pipeline.mounted === true
           ? null
-          : h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedRestart')),
+          : Array.isArray(pipeline.servers) && pipeline.servers.length === 0
+            ? h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedNoServer'))
+            : h('p', { key: 'hint', className: 'iw-setup-detectedhint' }, tr('setupDetectedRestart')),
   ])
 }
 
@@ -278,15 +280,21 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
   // 管道包结果与更新状态：版本不一致时直接一键更新，不再把安装引导当主流程。
   const [pipelineNow, setPipelineNow] = useState(pipeline)
   const [pipelineUpdate, setPipelineUpdate] = useState({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+  const [langInstall, setLangInstall] = useState({ busy: false, done: false, error: '', command: '', copied: false })
+  const [manualGuideOpen, setManualGuideOpen] = useState(false)
   const [guideFallback, setGuideFallback] = useState(false)
   React.useEffect(() => {
     setPipelineNow(pipeline)
     setPipelineUpdate({ busy: false, done: false, to: '', error: '', command: '', copied: false })
+    setLangInstall({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     setGuideFallback(false)
   }, [pipeline])
   if (open !== true) return null
   const updatable = ideLspPipelineUpdatable(pipelineNow)
   const aligned = ideLspPipelineAligned(pipelineNow)
+  const hasServers = Array.isArray(pipelineNow?.servers) && pipelineNow.servers.length > 0
+  const pipelineUpdating = updatable && pipelineUpdate.done !== true
   const entry = lang === '' || lang === 'java' || lang === 'other'
     ? undefined
     : IDE_LSP_SERVERS.find((item) => item.id === lang)
@@ -296,6 +304,8 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
   const prefix = lang === 'java' ? tr('setupGuidePrefix') : tr('lspGuidePrefix')
   const pickLanguage = (id) => {
     setLang(id)
+    setLangInstall({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     setCopyState('')
     setShowManual(false)
   }
@@ -354,6 +364,36 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         command: typeof result.command === 'string' ? result.command : '',
         copied: false,
       })
+    })
+  }
+  const runLangInstall = () => {
+    if (langInstall.busy === true || lang === '' || lang === 'other') return
+    setLangInstall({ busy: true, done: false, error: '', command: '', copied: false })
+    void ideLspInstallQuery(lang).then((result) => {
+      if (result.ok === true) {
+        const value = result.value ?? {}
+        if (value.pipeline !== null && typeof value.pipeline === 'object') {
+          setPipelineNow((previous) => ({
+            ...(previous ?? {}),
+            ...value.pipeline,
+            servers: Array.isArray(value.servers)
+              ? value.servers
+              : Array.isArray(value.pipeline.servers) ? value.pipeline.servers : (previous?.servers ?? []),
+          }))
+        }
+        setLangInstall({ busy: false, done: true, error: '', command: '', copied: false })
+        setManualGuideOpen(false)
+        return
+      }
+      setLangInstall({
+        busy: false,
+        done: false,
+        error: ideLspInstallErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
+      // 安装失败时自动展开原来的复制安装引导，用户也可以再用「收起引导」收起。
+      setManualGuideOpen(true)
     })
   }
   const chooser = h('div', { key: 'choose', className: 'iw-setup-choose' }, [
@@ -476,9 +516,31 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     ? h('div', { key: 'pipeline-done', className: 'iw-setup-status success', role: 'status' },
       tr('setupPipelineUpdated', { version: pipelineUpdate.to }))
     : null
-  const showGuide = pipelineUpdate.done !== true && !aligned && (!updatable || guideFallback)
-  // 这组管道包过期时正文不再说「先选一个主语言」——主操作已经换成一键更新。
-  const pipelineFlow = updatable || aligned || pipelineUpdate.done === true || pipelineUpdate.error !== ''
+  const langInstallFailed = langInstall.error === ''
+    ? null
+    : h('div', { key: 'install-error', className: 'iw-setup-pipeline' }, [
+      h('div', { key: 'error', className: 'iw-setup-status failed', role: 'status' }, langInstall.error),
+      langInstall.command === '' ? null : h('div', { key: 'cmd', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, langInstall.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const copied = ideCopyToClipboard(langInstall.command)
+            setLangInstall((previous) => ({ ...previous, copied }))
+          },
+        }, langInstall.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+    ])
+  const langInstallDone = langInstall.done === true
+    ? h('div', { key: 'install-done', className: 'iw-setup-status success', role: 'status' }, tr('lspInstallSuccess'))
+    : null
+  const showLanguageUI = langInstall.done !== true && (pipelineUpdating ? guideFallback : (!aligned || !hasServers))
+  // 平时只展示一键安装 + 手动安装两个按钮；复制安装引导由「手动安装」展开，安装失败时自动展开。
+  const showInstallGuide = showLanguageUI && lang !== '' && lang !== 'other' && (pipelineUpdating || manualGuideOpen)
+  // 只有管道包过期时才用管道包文案；只缺语言服务时正文继续引导选主语言。
+  const pipelineFlow = pipelineUpdating || pipelineUpdate.error !== ''
   return h('div', {
     key: 'backdrop',
     className: 'iw-setup-backdrop',
@@ -496,15 +558,19 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
     IdeSetupDetected(pipelineNow, tr),
     pipelineBlock,
     pipelineDone,
-    showGuide ? chooser : null,
-    showGuide
+    langInstallFailed,
+    langInstallDone,
+    showLanguageUI ? chooser : null,
+    showLanguageUI && lang !== ''
       ? (lang === '' ? null
         : lang === 'other'
           ? h('p', { key: 'other', className: 'iw-setup-choosehint' }, tr('setupLanguageOtherHint'))
-          : h(React.Fragment, { key: 'guide' }, [
-            h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
-            serverNote,
-          ]))
+          : showInstallGuide
+            ? h(React.Fragment, { key: 'guide' }, [
+              h('ol', { key: 'steps', className: 'iw-setup-steps' }, steps),
+              serverNote,
+            ])
+            : null)
       : null,
     still === true
       ? h('div', { key: 'still', className: 'iw-setup-still' }, tr('setupStill'))
@@ -514,7 +580,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         key: 'check',
         type: 'button',
         className: 'iw-btn',
-        disabled: busy === true || pipelineUpdate.busy === true,
+        disabled: busy === true || pipelineUpdate.busy === true || langInstall.busy === true,
         onClick: onCheck,
       }, busy === true ? tr('setupChecking') : tr('setupRecheck')),
       h('button', {
@@ -524,7 +590,7 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
         onClick: onClose,
       }, tr('setupClose')),
       // 主操作固定在右下角，并用 DSH 的实心主按钮样式，避免用户漏看这一行的小按钮。
-      updatable && pipelineUpdate.done !== true
+      pipelineUpdating
         ? h('button', {
           key: 'pipeline-update',
           type: 'button',
@@ -533,6 +599,25 @@ function IdeSetupDialog({ tr, open, busy, still, onCheck, onClose, store, pipeli
           'aria-busy': pipelineUpdate.busy === true ? 'true' : undefined,
           onClick: runPipelineUpdate,
         }, pipelineUpdate.busy === true ? tr('setupPipelineUpdating') : tr('setupPipelineUpdate'))
+        : null,
+      !pipelineUpdating && showLanguageUI && lang !== '' && lang !== 'other'
+        ? h('button', {
+          key: 'lang-manual',
+          type: 'button',
+          className: 'iw-btn',
+          'aria-expanded': showInstallGuide ? 'true' : 'false',
+          onClick: () => setManualGuideOpen((previous) => !previous),
+        }, showInstallGuide ? tr('lspManualInstallHide') : tr('lspManualInstall'))
+        : null,
+      !pipelineUpdating && showLanguageUI && lang !== '' && lang !== 'other'
+        ? h('button', {
+          key: 'lang-install',
+          type: 'button',
+          className: 'iw-btn iw-setup-cta',
+          disabled: langInstall.busy === true || busy === true,
+          'aria-busy': langInstall.busy === true ? 'true' : undefined,
+          onClick: runLangInstall,
+        }, langInstall.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton'))
         : null,
     ]),
     // 菜单渲染在卡片最后（fixed 定位），后出现才压得住前面的内容。

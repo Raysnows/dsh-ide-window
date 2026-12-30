@@ -46,6 +46,7 @@ const ROUTE_TEXT = '/dsh-ide/text'
 const ROUTE_DIAG = '/dsh-ide/diagnostics'
 const ROUTE_THEME = '/dsh-ide/theme'
 const ROUTE_LSP_UPDATE = '/dsh-ide/lsp-update'
+const ROUTE_LSP_INSTALL = '/dsh-ide/lsp-install'
 const ROUTE_LSP_PIPELINE_UPDATE = '/dsh-ide/lsp-pipeline-update'
 const ROUTE_LSP_BUDGET = '/dsh-ide/lsp-budget'
 const ROUTE_LSP_DETECT = '/dsh-ide/lsp-detect'
@@ -2600,8 +2601,16 @@ export function relativize(root, path, platformImpl = platform) {
 
 /** 默认更新的语言服务（Java）；Java / PHP / Kotlin 都由调用方用 payload.package 指定。 */
 const LSP_PACKAGE = 'dsh-lsp-java'
-/** 更新路由只碰这三个同类 npm 语言服务，其他客户端传入的包名一律拒绝。 */
-const LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
+/** 支持一键安装/更新的 npm 语言服务，其他客户端传入的包名一律拒绝。 */
+const LSP_UPDATE_PACKAGES = [
+  'dsh-lsp-java',
+  'dsh-lsp-php',
+  'dsh-lsp-kotlin',
+  'typescript-language-server',
+  'pyright',
+  'bash-language-server',
+  'vscode-langservers-extracted',
+]
 /** npm may take a while on a cold registry; the route waits this long, no more. */
 const LSP_UPDATE_TIMEOUT_MS = 180000
 /** 同一个包同一时间只跑一次安装；重复点击加入进行中的那一次，不同包互不阻塞。 */
@@ -2615,6 +2624,12 @@ export function lspUpdatePackageOf(payload) {
     throw new RouteError(400, 'unsupported-package', `unsupported language server package "${packageName}"`)
   }
   return packageName
+}
+
+/** 更新一个语言服务时传给 npm 的包；TypeScript 服务还要一起更新配套的 typescript@6。 */
+export function lspUpdateSpecsOf(packageName, latest) {
+  const spec = latest === '' ? `${packageName}@latest` : `${packageName}@${latest}`
+  return packageName === 'typescript-language-server' ? ['typescript@6', spec] : [spec]
 }
 
 /**
@@ -2806,10 +2821,10 @@ async function lspUpdate(packageName = LSP_PACKAGE) {
     // 用解析出来的具体版本，不用 `@latest`：标签在安装那一刻可能还是旧的，
     // 而且装了没生效时也能通过对版本号看出来。
     const latest = await lspLatestVersion(packageName)
-    const spec = latest === '' ? `${packageName}@latest` : `${packageName}@${latest}`
+    const specs = lspUpdateSpecsOf(packageName, latest)
     const args = install.mode === 'global'
-      ? ['install', '-g', spec, '--cache', cache, '--no-audit', '--no-fund']
-      : ['install', spec, '--prefix', install.root, '--cache', cache, '--no-audit', '--no-fund']
+      ? ['install', '-g', ...specs, '--cache', cache, '--no-audit', '--no-fund']
+      : ['install', ...specs, '--prefix', install.root, '--cache', cache, '--no-audit', '--no-fund']
     const command = shellCommandLine(platform.packageManagerCommand, args)
     const result = await runNpmCommand(platform.packageManagerCommand, args, LSP_UPDATE_TIMEOUT_MS)
     if (result.code !== 0) {
@@ -3611,6 +3626,23 @@ function profileContextOf(ctx) {
   }
 }
 
+/** 当前 profile 的 dsh-lsp-stdio 已经配置了哪些语言服务；取不到配置编辑器或条目时回空数组。 */
+function lspConfiguredServerIds(ctx) {
+  let editor
+  try {
+    editor = typeof ctx?.get === 'function' ? ctx.get('configEditor') : undefined
+  } catch (error) {
+    void error
+    editor = undefined
+  }
+  if (editor === undefined || editor === null) return []
+  const entry = lspStdioEditorEntry(editor)
+  if (entry === undefined) return []
+  const config = entry.options?.config ?? entry.fiber?.effectiveConfig ?? {}
+  const servers = config?.servers
+  return servers !== null && typeof servers === 'object' ? Object.keys(servers) : []
+}
+
 /**
  * 三件套的安装版本 + 运行中的 DSH 版本。
  *
@@ -3646,6 +3678,7 @@ export function lspPipelineReport(ctx, argv = process.argv) {
     profile,
     packages,
     stale: dsh !== '' && installed.some((entry) => entry.version !== dsh),
+    servers: lspConfiguredServerIds(ctx),
   }
 }
 
@@ -3665,7 +3698,7 @@ export function dshRuntimeOf(home) {
     return null
   }
   const names = entries
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
     .map((entry) => entry.name)
     .sort((left, right) => {
       const priority = Number(right === 'dsh-primary-runtime') - Number(left === 'dsh-primary-runtime')
@@ -3685,10 +3718,10 @@ export function dshRuntimeOf(home) {
  * 对齐版本时需要安装的管道包：已装的都更新；必需的 dsh-lsp / dsh-lsp-stdio
  * 缺一个就补上，可选的 dsh-tool-lsp 只在原本就装了时才一起更新。
  */
-export function lspPipelineTargetsOf(report) {
+export function lspPipelineTargetsOf(report, options = {}) {
   const packages = Array.isArray(report?.packages) ? report.packages : []
   const installed = packages.filter((entry) => typeof entry?.name === 'string' && typeof entry?.version === 'string' && entry.version !== '')
-  if (installed.length === 0) return []
+  if (installed.length === 0 && options?.installMissing !== true) return []
   const names = new Set(installed.map((entry) => entry.name))
   for (const name of LSP_PIPELINE_PACKAGES.slice(0, 2)) names.add(name)
   return LSP_PIPELINE_PACKAGES.filter((name) => names.has(name))
@@ -3760,7 +3793,7 @@ async function lspPipelineUpdate(ctx, options) {
     if (report.profile === '' || report.dsh === '') {
       throw new RouteError(409, 'lsp-pipeline-layout-missing', 'could not locate the running DSH version and profile directory', '')
     }
-    const targets = lspPipelineTargetsOf(report)
+    const targets = lspPipelineTargetsOf(report, { installMissing: options?.installMissing === true })
     if (targets.length === 0) {
       throw new RouteError(409, 'lsp-pipeline-no-packages', 'no DSH LSP pipeline package is installed in this profile', '')
     }
@@ -3833,6 +3866,406 @@ export async function lspPipelineUpdateCommand(ctx, payload, options = {}) {
   return { ...report, targets: lspPipelineTargetsOf(report) }
 }
 
+/**
+ * 一键安装语言服务时的安装清单。
+ *
+ * 客户端只传语言 id；包名、入口、扩展名映射和安装方式都以这份白名单为准，
+ * 不让浏览器决定要执行的命令。npm 类装进用户目录前缀，Go 类调用 go install，
+ * C/C++ 只探测已有的 clangd。失败都会抛给界面，由安装引导兜底。
+ */
+export const LSP_SETUP_CATALOG = {
+  java: {
+    kind: 'npm',
+    packages: [{ name: 'dsh-lsp-java', spec: 'dsh-lsp-java' }],
+    servers: [{
+      key: 'java',
+      package: 'dsh-lsp-java',
+      entry: ['bin', 'dsh-lsp-java.mjs'],
+      args: ['--stdio'],
+      extensionToLanguage: { '.java': 'java' },
+    }],
+  },
+  php: {
+    kind: 'npm',
+    packages: [{ name: 'dsh-lsp-php', spec: 'dsh-lsp-php' }],
+    servers: [{
+      key: 'php',
+      package: 'dsh-lsp-php',
+      entry: ['bin', 'dsh-lsp-php.mjs'],
+      args: ['--stdio'],
+      extensionToLanguage: { '.php': 'php', '.phtml': 'php' },
+    }],
+  },
+  kotlin: {
+    kind: 'npm',
+    packages: [{ name: 'dsh-lsp-kotlin', spec: 'dsh-lsp-kotlin' }],
+    servers: [{
+      key: 'kotlin',
+      package: 'dsh-lsp-kotlin',
+      entry: ['bin', 'dsh-lsp-kotlin.mjs'],
+      args: ['--stdio'],
+      extensionToLanguage: { '.kt': 'kotlin', '.kts': 'kotlin' },
+    }],
+  },
+  typescript: {
+    kind: 'npm',
+    packages: [
+      { name: 'typescript', spec: 'typescript@6' },
+      { name: 'typescript-language-server', spec: 'typescript-language-server' },
+    ],
+    servers: [{
+      key: 'typescript',
+      package: 'typescript-language-server',
+      entry: ['lib', 'cli.mjs'],
+      args: ['--stdio'],
+      extensionToLanguage: {
+        '.ts': 'typescript',
+        '.tsx': 'typescriptreact',
+        '.js': 'javascript',
+        '.jsx': 'javascriptreact',
+        '.mjs': 'javascript',
+        '.cjs': 'javascript',
+      },
+      initializationOptions: (packageDirs) => ({
+        tsserver: { path: join(packageDirs.typescript, 'lib', 'tsserver.js') },
+      }),
+    }],
+  },
+  python: {
+    kind: 'npm',
+    packages: [{ name: 'pyright', spec: 'pyright' }],
+    servers: [{
+      key: 'python',
+      package: 'pyright',
+      entry: ['dist', 'pyright-langserver.js'],
+      args: ['--stdio'],
+      extensionToLanguage: { '.py': 'python', '.pyi': 'python' },
+    }],
+  },
+  shell: {
+    kind: 'npm',
+    packages: [{ name: 'bash-language-server', spec: 'bash-language-server' }],
+    servers: [{
+      key: 'shell',
+      package: 'bash-language-server',
+      entry: ['out', 'server.js'],
+      args: ['--stdio'],
+      extensionToLanguage: { '.sh': 'shellscript', '.bash': 'shellscript', '.zsh': 'shellscript' },
+    }],
+  },
+  data: {
+    kind: 'npm',
+    packages: [{ name: 'vscode-langservers-extracted', spec: 'vscode-langservers-extracted' }],
+    servers: [
+      {
+        key: 'json',
+        package: 'vscode-langservers-extracted',
+        entry: ['bin', 'vscode-json-language-server'],
+        args: ['--stdio'],
+        extensionToLanguage: { '.json': 'json', '.jsonc': 'jsonc' },
+      },
+      {
+        key: 'html',
+        package: 'vscode-langservers-extracted',
+        entry: ['bin', 'vscode-html-language-server'],
+        args: ['--stdio'],
+        extensionToLanguage: { '.html': 'html', '.htm': 'html' },
+      },
+      {
+        key: 'css',
+        package: 'vscode-langservers-extracted',
+        entry: ['bin', 'vscode-css-language-server'],
+        args: ['--stdio'],
+        extensionToLanguage: { '.css': 'css', '.scss': 'scss', '.less': 'less' },
+      },
+    ],
+  },
+  go: {
+    kind: 'go',
+    goPackages: ['golang.org/x/tools/gopls@latest'],
+    servers: [{
+      key: 'go',
+      binary: 'gopls',
+      args: [],
+      extensionToLanguage: { '.go': 'go' },
+    }],
+  },
+  sql: {
+    kind: 'go',
+    goPackages: ['github.com/sqls-server/sqls@latest'],
+    servers: [{
+      key: 'sql',
+      binary: 'sqls',
+      args: [],
+      extensionToLanguage: { '.sql': 'sql' },
+    }],
+  },
+  cpp: {
+    kind: 'probe',
+    servers: [{
+      key: 'cpp',
+      binary: 'clangd',
+      args: ['--background-index'],
+      extensionToLanguage: {
+        '.c': 'c',
+        '.h': 'c',
+        '.cpp': 'cpp',
+        '.cc': 'cpp',
+        '.cxx': 'cpp',
+        '.hpp': 'cpp',
+      },
+    }],
+  },
+}
+
+/** 按语言 id 取一键安装清单；未知语言返回 undefined。 */
+export function lspSetupCatalogOf(language) {
+  const id = typeof language === 'string' ? language.trim() : ''
+  return Object.hasOwn(LSP_SETUP_CATALOG, id) ? LSP_SETUP_CATALOG[id] : undefined
+}
+
+/** 按语言 id 和已解析的目录生成 dsh-lsp-stdio 的 servers 配置。 */
+export function lspSetupServerConfigsOf(language, packageDirs = {}, nodePath = '', binaries = {}) {
+  const catalog = lspSetupCatalogOf(language)
+  if (catalog === undefined) throw new RouteError(400, 'lsp-install-unsupported', 'unsupported language "' + String(language ?? '') + '"')
+  const configs = {}
+  for (const server of catalog.servers) {
+    let command
+    let args
+    if (typeof server.package === 'string') {
+      const dir = typeof packageDirs?.[server.package] === 'string' ? packageDirs[server.package] : ''
+      if (dir === '' || nodePath === '') {
+        throw new RouteError(502, 'lsp-install-stale', 'the package directory for ' + server.package + ' is missing')
+      }
+      command = nodePath
+      args = [join(dir, ...server.entry), ...(server.args ?? [])]
+    } else {
+      command = typeof binaries?.[server.key] === 'string' ? binaries[server.key] : ''
+      if (command === '') {
+        throw new RouteError(409, 'lsp-install-toolchain-missing', (server.binary ?? server.key) + ' was not found')
+      }
+      args = [...(server.args ?? [])]
+    }
+    const config = { command, args, extensionToLanguage: { ...server.extensionToLanguage } }
+    if (typeof server.initializationOptions === 'function') config.initializationOptions = server.initializationOptions(packageDirs)
+    configs[server.key] = config
+  }
+  return configs
+}
+
+/** 一键安装用 npm 包；已在任意位置装好的包不重复下载。 */
+async function lspSetupInstallNpm(catalog) {
+  const root = join(homedir(), '.local', 'lib', 'dsh-lsp')
+  const dirs = {}
+  const installed = []
+  const missing = []
+  for (const pkg of catalog.packages) {
+    const existing = await lspInstall(pkg.name)
+    if (existing !== null) {
+      dirs[pkg.name] = existing.dir
+      installed.push({ name: pkg.name, version: existing.version, dir: existing.dir, changed: false })
+      continue
+    }
+    missing.push(pkg)
+  }
+  if (missing.length > 0) {
+    const cache = join(tmpdir(), 'dsh-ide-npm-cache')
+    const specs = missing.map((pkg) => pkg.spec)
+    const args = ['install', ...specs, '--prefix', root, '--cache', cache, '--no-audit', '--no-fund', '--loglevel=error']
+    const command = shellCommandLine(platform.packageManagerCommand, args)
+    const result = await runNpmCommand(platform.packageManagerCommand, args, LSP_UPDATE_TIMEOUT_MS)
+    if (result.code !== 0) {
+      const detail = String(result.output).trim().slice(-600) || ('npm exited ' + String(result.code))
+      throw new RouteError(502, 'lsp-install-failed', detail, command)
+    }
+    for (const pkg of missing) {
+      const dir = join(root, 'node_modules', ...pkg.name.split('/'))
+      const version = packageVersionAt(dir)
+      if (version === '') {
+        throw new RouteError(502, 'lsp-install-stale', pkg.name + ' is still missing after the install', command, { package: pkg.name })
+      }
+      dirs[pkg.name] = dir
+      installed.push({ name: pkg.name, version, dir, changed: true })
+    }
+  }
+  return { dirs, installed }
+}
+
+/** 外部工具（如 go）的命令调用形式：Windows 的 .cmd/.bat 需要 shell 并逐项加引号。 */
+export function lspSetupToolInvocationOf(command, args, platformImpl = platform) {
+  const shell = platformImpl.needsShell(command)
+  return { shell, args: shell ? shellArgv(command, args, true) : [...args] }
+}
+
+/** 一键安装用 go install 装 Go 类服务（gopls / sqls）。 */
+async function lspSetupInstallGo(catalog, goPath) {
+  const invoke = (args, timeoutMs) => {
+    const call = lspSetupToolInvocationOf(goPath, args)
+    return runCommand(goPath, call.args, homedir(), { timeoutMs, shell: call.shell })
+  }
+  const installArgs = ['install', ...catalog.goPackages]
+  const command = shellCommandLine(goPath, installArgs)
+  const result = await invoke(installArgs, LSP_UPDATE_TIMEOUT_MS)
+  if (result.timedOut === true || result.code !== 0) {
+    const detail = [String(result.stderr ?? '').trim(), String(result.stdout ?? '').trim()]
+      .filter((text) => text !== '')
+      .join('\n')
+      .slice(-600)
+    const reason = detail !== '' ? detail : result.timedOut === true ? 'go install timed out' : 'go install exited ' + String(result.code)
+    throw new RouteError(502, 'lsp-install-failed', reason, command)
+  }
+  const env = await invoke(['env', '-json', 'GOBIN', 'GOPATH'], 20000)
+  let values = {}
+  try {
+    values = JSON.parse(env.stdout)
+  } catch (error) {
+    void error
+  }
+  const binDir = typeof values.GOBIN === 'string' && values.GOBIN !== ''
+    ? values.GOBIN
+    : typeof values.GOPATH === 'string' && values.GOPATH !== '' ? join(values.GOPATH, 'bin') : ''
+  const binaries = {}
+  for (const server of catalog.servers) {
+    const found = [
+      binDir === '' ? '' : join(binDir, server.binary),
+      binDir === '' ? '' : join(binDir, server.binary + '.exe'),
+    ].find((candidate) => candidate !== '' && existsSync(candidate))
+      ?? findExecutable(server.binary, executableDirectories())
+    if (found === '') {
+      throw new RouteError(502, 'lsp-install-stale', server.binary + ' is still missing after go install', command)
+    }
+    binaries[server.key] = found
+  }
+  return { binaries, installed: catalog.servers.map((server) => ({ name: server.binary, version: '', dir: binaries[server.key], changed: true })) }
+}
+
+/** C/C++ 的 clangd 由系统提供，只能探测并写配置，不负责安装系统包。 */
+function lspSetupProbeBinaries(catalog) {
+  const binaries = {}
+  for (const server of catalog.servers) {
+    const found = findExecutable(server.binary, executableDirectories())
+    if (found === '') throw new RouteError(409, 'lsp-install-toolchain-missing', server.binary + ' was not found on disk')
+    binaries[server.key] = found
+  }
+  return binaries
+}
+
+/** 用 DSH 的 configEditor 补齐 lsp / lsp-stdio 行和语言 server 条目，不直接改用户 YAML。 */
+async function lspSetupWriteConfig(ctx, configs) {
+  let editor
+  try {
+    editor = typeof ctx?.get === 'function' ? ctx.get('configEditor') : undefined
+  } catch (error) {
+    void error
+    editor = undefined
+  }
+  if (editor === undefined || typeof editor.insert !== 'function' || typeof editor.edit !== 'function' || typeof editor.entries !== 'function') {
+    throw new RouteError(503, 'lsp-config-unavailable', 'the DSH config editor is not available', '')
+  }
+  const findEntry = (name) => editor.entries().find((entry) => entry?.options?.name === name)
+  try {
+    if (findEntry('@deepseek-ai/dsh-lsp') === undefined) {
+      await editor.insert({ id: 'lsp', name: '@deepseek-ai/dsh-lsp', config: {} })
+    }
+    const stdio = findEntry('@deepseek-ai/dsh-lsp-stdio')
+    if (stdio === undefined) {
+      await editor.insert({ id: 'lsp-stdio', name: '@deepseek-ai/dsh-lsp-stdio', config: { servers: configs } })
+      return
+    }
+    const config = stdio.options?.config ?? stdio.fiber?.effectiveConfig ?? {}
+    const servers = config?.servers !== null && typeof config.servers === 'object' ? config.servers : {}
+    const missing = Object.keys(configs).filter((key) => !Object.hasOwn(servers, key))
+    if (missing.length === 0) return
+    await editor.edit(stdio, (current, inherited) => {
+      const base = current !== null && typeof current === 'object' ? current : {}
+      const serversNow = base.servers ?? inherited?.servers ?? {}
+      const nextServers = { ...serversNow }
+      for (const key of missing) {
+        if (!Object.hasOwn(nextServers, key)) nextServers[key] = configs[key]
+      }
+      return { ...base, servers: nextServers }
+    })
+  } catch (error) {
+    if (error instanceof RouteError) throw error
+    throw new RouteError(502, 'lsp-config-failed', String(error?.message ?? error), '')
+  }
+}
+
+/** 正在执行的一键安装；同一时间只允许一次，避免并发改 profile。 */
+let lspSetupInFlight = null
+
+async function lspSetupInstall(ctx, language, catalog) {
+  if (lspSetupInFlight !== null) return lspSetupInFlight
+  lspSetupInFlight = (async () => {
+    const argv = process.argv
+    const report = lspPipelineReport(ctx, argv)
+    if (report.profile === '' || report.dsh === '') {
+      throw new RouteError(409, 'lsp-install-layout-missing', 'could not locate the running DSH version and profile directory', '')
+    }
+    let editor
+    try {
+      editor = typeof ctx?.get === 'function' ? ctx.get('configEditor') : undefined
+    } catch (error) {
+      void error
+      editor = undefined
+    }
+    if (editor === undefined || typeof editor.insert !== 'function' || typeof editor.edit !== 'function') {
+      throw new RouteError(503, 'lsp-config-unavailable', 'the DSH config editor is not available', '')
+    }
+    const profileContext = profileContextOf(ctx)
+    const home = typeof profileContext?.home === 'string' && profileContext.home !== '' ? profileContext.home : dshHomeDir()
+    const nodePath = catalog.kind === 'npm' ? (dshRuntimeOf(home)?.node ?? '') : ''
+    if (catalog.kind === 'npm' && nodePath === '') {
+      throw new RouteError(409, 'lsp-install-runtime-missing', 'the bundled DSH Node executable could not be found', '')
+    }
+    // 先确认外部工具链存在，避免管道包装到一半才发现无法继续。
+    let goPath = ''
+    let binaries = {}
+    if (catalog.kind === 'go') {
+      goPath = findExecutable('go', executableDirectories())
+      if (goPath === '') throw new RouteError(409, 'lsp-install-toolchain-missing', 'Go toolchain (go) was not found on PATH', '')
+    } else if (catalog.kind === 'probe') {
+      binaries = lspSetupProbeBinaries(catalog)
+    }
+    await lspPipelineUpdate(ctx, { installMissing: true })
+    let packageDirs = {}
+    let installed = []
+    if (catalog.kind === 'npm') {
+      const npmResult = await lspSetupInstallNpm(catalog)
+      packageDirs = npmResult.dirs
+      installed = npmResult.installed
+    } else if (catalog.kind === 'go') {
+      const goResult = await lspSetupInstallGo(catalog, goPath)
+      binaries = goResult.binaries
+      installed = goResult.installed
+    }
+    const configs = lspSetupServerConfigsOf(language, packageDirs, nodePath, binaries)
+    await lspSetupWriteConfig(ctx, configs)
+    const servers = lspConfiguredServerIds(ctx)
+    logEvent('info', 'lsp', 'installed LSP language server ' + language, installed.filter((entry) => entry.changed !== false).map((entry) => entry.name + (entry.version === '' ? '' : '@' + entry.version)).join(', ') + '; servers=' + servers.join(','))
+    return {
+      language,
+      installed,
+      servers,
+      pipeline: lspPipelineReport(ctx, argv),
+      restartRequired: true,
+    }
+  })()
+  try {
+    return await lspSetupInFlight
+  } finally {
+    lspSetupInFlight = null
+  }
+}
+
+/** 一键安装入口；只接受清单里的语言 id。 */
+export async function lspInstallCommand(ctx, payload) {
+  const language = typeof payload?.language === 'string' ? payload.language.trim() : ''
+  const catalog = lspSetupCatalogOf(language)
+  if (catalog === undefined) throw new RouteError(400, 'lsp-install-unsupported', 'unsupported LSP language "' + language + '"')
+  return lspSetupInstall(ctx, language, catalog)
+}
+
 export function doctorReport(ctx) {
   // The detected repository is what the reader needs to confirm in settings, so
   // report whether that path is actually there instead of only its name.
@@ -3849,7 +4282,7 @@ export function doctorReport(ctx) {
   try {
     return { lsp: ctx.get('lsp') !== undefined, mavenRepo, mavenRepoExists, ripgrep, lspPipeline: lspPipelineReport(ctx) }
   } catch (error) {
-    return { lsp: false, mavenRepo, mavenRepoExists, ripgrep, lspPipeline: { mounted: false, dsh: '', profile: '', packages: [], stale: false } }
+    return { lsp: false, mavenRepo, mavenRepoExists, ripgrep, lspPipeline: { mounted: false, dsh: '', profile: '', packages: [], stale: false, servers: [] } }
   }
 }
 
@@ -4244,7 +4677,7 @@ function createHandler(ctx) {
         return
       }
       pathname = new URL(request.url ?? '/', 'http://dsh-ide.internal').pathname
-      if (pathname !== ROUTE_LSP && pathname !== ROUTE_GREP && pathname !== ROUTE_DIFF && pathname !== ROUTE_JAR && pathname !== ROUTE_STATUS && pathname !== ROUTE_BLAME && pathname !== ROUTE_DOCTOR && pathname !== ROUTE_KINDS && pathname !== ROUTE_LOG && pathname !== ROUTE_REFS && pathname !== ROUTE_PATCH && pathname !== ROUTE_TEXT && pathname !== ROUTE_DIAG && pathname !== ROUTE_LSP_UPDATE && pathname !== ROUTE_LSP_PIPELINE_UPDATE && pathname !== ROUTE_LSP_BUDGET && pathname !== ROUTE_LSP_DETECT && pathname !== ROUTE_SYMBOLS && pathname !== ROUTE_PLUGIN_UPDATE && pathname !== ROUTE_GIT) {
+      if (pathname !== ROUTE_LSP && pathname !== ROUTE_GREP && pathname !== ROUTE_DIFF && pathname !== ROUTE_JAR && pathname !== ROUTE_STATUS && pathname !== ROUTE_BLAME && pathname !== ROUTE_DOCTOR && pathname !== ROUTE_KINDS && pathname !== ROUTE_LOG && pathname !== ROUTE_REFS && pathname !== ROUTE_PATCH && pathname !== ROUTE_TEXT && pathname !== ROUTE_DIAG && pathname !== ROUTE_LSP_UPDATE && pathname !== ROUTE_LSP_INSTALL && pathname !== ROUTE_LSP_PIPELINE_UPDATE && pathname !== ROUTE_LSP_BUDGET && pathname !== ROUTE_LSP_DETECT && pathname !== ROUTE_SYMBOLS && pathname !== ROUTE_PLUGIN_UPDATE && pathname !== ROUTE_GIT) {
         writeJson(response, 404, { ok: false, error: { code: 'not-found', message: 'unknown route' } })
         return
       }
@@ -4253,7 +4686,7 @@ function createHandler(ctx) {
       // name the live Session and its own root.
       // 插件自身更新是应用级操作：不读写工作区，没有会话也能查版本、装新版本。
       // 插件自更新、LSP 管道包更新和语言服务预算都是应用级设置，不属于当前会话工作区。
-      const refused = pathname === ROUTE_PLUGIN_UPDATE || pathname === ROUTE_LSP_PIPELINE_UPDATE || pathname === ROUTE_LSP_BUDGET
+      const refused = pathname === ROUTE_PLUGIN_UPDATE || pathname === ROUTE_LSP_INSTALL || pathname === ROUTE_LSP_PIPELINE_UPDATE || pathname === ROUTE_LSP_BUDGET
         ? undefined
         : await scopeRefusal(ctx, payload, pathname)
       if (refused !== undefined) {
@@ -4292,6 +4725,8 @@ function createHandler(ctx) {
                 ? diagnosticsReport(payload)
               : pathname === ROUTE_LSP_UPDATE
                 ? await lspUpdateCommand(payload)
+              : pathname === ROUTE_LSP_INSTALL
+                ? await lspInstallCommand(ctx, payload)
               : pathname === ROUTE_LSP_PIPELINE_UPDATE
                 ? await lspPipelineUpdateCommand(ctx, payload)
               : pathname === ROUTE_LSP_BUDGET
@@ -4418,6 +4853,11 @@ export function apply(ctx) {
     path: ROUTE_LSP_PIPELINE_UPDATE,
     handler,
   }), 'dsh-ide-window: lsp pipeline update route')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: ROUTE_LSP_INSTALL,
+    handler,
+  }), 'dsh-ide-window: lsp install route')
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE_LSP_DETECT,

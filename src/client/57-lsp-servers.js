@@ -256,6 +256,7 @@ const IDE_JAVA_LSP_ENTRY = {
   exts: '.java',
   extHint: '.java',
   bin: 'dsh-lsp-java',
+  guide: 'navigation',
   // 卸载引导不使用这份片段，但共用 ideLspGuide 时它会参与占位符替换。
   yaml: '',
   removeGuide: 'lsp-java-remove',
@@ -265,7 +266,17 @@ const IDE_JAVA_LSP_ENTRY = {
  * 支持版本检查与一键更新的语言服务，顺序与宿主白名单一致。
  * 它们都是 npm 上的 dsh-lsp-* 服务；目录里的其他服务器仍走手动安装。
  */
-const IDE_LSP_UPDATE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
+const IDE_LSP_UPDATE_PACKAGES = [
+  'dsh-lsp-java',
+  'dsh-lsp-php',
+  'dsh-lsp-kotlin',
+  'typescript-language-server',
+  'pyright',
+  'bash-language-server',
+  'vscode-langservers-extracted',
+]
+/** 进入工作区时自动提示更新的仍是原来的 Java / PHP / Kotlin，避免第一次进入就发太多 registry 请求。 */
+const IDE_LSP_UPDATE_NOTICE_PACKAGES = ['dsh-lsp-java', 'dsh-lsp-php', 'dsh-lsp-kotlin']
 
 /** 用一个语言 id 找它对应的服务器条目。 */
 function ideLspServerOfLang(lang) {
@@ -457,6 +468,58 @@ function ideLspUpdateErrorText(result, tr, packageName = 'dsh-lsp-java') {
   return String(result?.error ?? 'failed')
 }
 
+/**
+ * 请宿主一键安装一个语言服务：对齐管道包、装服务器、写 profile 配置。
+ * 失败时由调用方保留/展开安装引导。
+ */
+async function ideLspInstallQuery(language) {
+  const base = typeof document !== 'undefined' && typeof document.baseURI === 'string'
+    ? document.baseURI
+    : 'http://dsh.internal/'
+  try {
+    const response = await fetch(new URL('dsh-ide/lsp-install', base).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(ideSessionBody({ language })),
+    })
+    const parsed = await response.json().catch(() => null)
+    if (parsed === null) return { ok: false, error: `http-${response.status}`, code: '', details: {}, command: '' }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: parsed.error?.message ?? parsed.error?.code ?? 'failed',
+        code: typeof parsed.error?.code === 'string' ? parsed.error.code : '',
+        details: parsed.error?.details ?? {},
+        command: typeof parsed.error?.command === 'string' ? parsed.error.command : '',
+      }
+    }
+    return { ok: true, value: parsed.value ?? {} }
+  } catch (error) {
+    void error
+    return { ok: false, error: 'network', code: 'network', details: {}, command: '' }
+  }
+}
+
+/** 一键安装的失败文案：能按宿主失败码翻的就翻，管道包失败复用已有翻译。 */
+function ideLspInstallErrorText(result, tr) {
+  const code = typeof result?.code === 'string' ? result.code : ''
+  const message = String(result?.error ?? '').trim()
+  if (code.startsWith('lsp-pipeline-')) return ideLspPipelineUpdateErrorText(result, tr)
+  if (code === 'lsp-install-unsupported') return tr('lspInstallErrorUnsupported')
+  if (code === 'lsp-install-layout-missing') return tr('lspInstallErrorLayout')
+  if (code === 'lsp-install-runtime-missing') return tr('lspInstallErrorRuntime')
+  if (code === 'lsp-install-toolchain-missing') return tr('lspInstallErrorToolchain')
+  if (code === 'lsp-install-stale') return tr('lspInstallErrorStale')
+  if (code === 'lsp-install-failed') {
+    return message === '' ? tr('lspInstallErrorFailed') : tr('lspInstallErrorFailedDetail', { detail: message })
+  }
+  if (code === 'lsp-config-unavailable' || code === 'lsp-config-failed') {
+    return message === '' ? tr('lspInstallErrorConfig') : tr('lspInstallErrorConfigDetail', { detail: message })
+  }
+  if (code === 'network') return tr('lspInstallErrorNetwork')
+  return message === '' ? tr('lspInstallErrorFailed') : message
+}
+
 /** 版本行的文字：已装 → 最新 / 已是最新 / 未安装。 */
 function ideLspUpdateText(status, tr) {
   if (status === null || status === undefined) return tr('settingsLspUnknown')
@@ -614,6 +677,15 @@ function IdeLspServersGroup({ tr, store }) {
       [packageName]: { ...previous[packageName], ...change(previous[packageName]) },
     }))
   }, [])
+  // 语言服务的一键安装状态，按语言 id 记；失败时保留并展开该语言的安装引导。
+  const [installs, setInstalls] = React.useState({})
+  const installOf = (id) => installs[id] ?? { busy: false, done: false, message: '', command: '', copied: false }
+  const patchInstall = React.useCallback((id, change) => {
+    setInstalls((previous) => {
+      const base = previous[id] ?? { busy: false, done: false, message: '', command: '', copied: false }
+      return { ...previous, [id]: { ...base, ...change(base) } }
+    })
+  }, [])
   const checkUpdate = React.useCallback(async (packageName) => {
     patchUpdate(packageName, () => ({ loading: true }))
     const result = await ideLspUpdateQuery('status', packageName)
@@ -703,6 +775,43 @@ function IdeLspServersGroup({ tr, store }) {
         ]),
     ]
   }
+  const installFeedbackOf = (entry) => {
+    const current = installOf(entry.id)
+    if (current.message === '') return []
+    return [
+      h('div', { key: 'install-message', className: 'iw-gesture-hint' }, current.message),
+      current.command === '' ? null : h('div', { key: 'install-command', className: 'iw-lsp-cmd' }, [
+        h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, current.command),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'iw-btn',
+          onClick: () => {
+            const done = ideCopyToClipboard(current.command)
+            patchInstall(entry.id, () => ({ copied: done }))
+          },
+        }, current.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+      ]),
+    ]
+  }
+  const installControlsOf = (entry) => {
+    const current = installOf(entry.id)
+    return [
+      h('button', {
+        key: 'install-once',
+        type: 'button',
+        className: 'iw-btn primary',
+        disabled: current.busy === true,
+        onClick: () => void runInstall(entry),
+      }, current.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton')),
+      h('button', {
+        key: 'install-manual',
+        type: 'button',
+        className: 'iw-btn',
+        onClick: () => openGuide(entry, 'install'),
+      }, tr('lspManualInstall')),
+    ]
+  }
   const openGuide = (entry, action) => {
     setGuide({ id: entry.id, action })
     setCopyState('')
@@ -714,6 +823,26 @@ function IdeLspServersGroup({ tr, store }) {
       return
     }
     setCopyState(ideCopyToClipboard(`${tr('lspGuidePrefix')}\n\n${text}`) ? 'done' : 'failed')
+  }
+  const runInstall = async (entry) => {
+    if (installOf(entry.id).busy) return
+    patchInstall(entry.id, () => ({ busy: true, done: false, message: '', command: '', copied: false }))
+    const result = await ideLspInstallQuery(entry.id)
+    if (result.ok === true) {
+      patchInstall(entry.id, () => ({ busy: false, done: true, message: tr('lspInstallSuccess'), command: '', copied: false }))
+      if (guide !== null && guide.id === entry.id) setGuide(null)
+      if (IDE_LSP_UPDATE_PACKAGES.includes(entry.server)) void checkUpdate(entry.server)
+      void runDetect([entry])
+      return
+    }
+    patchInstall(entry.id, () => ({
+      busy: false,
+      done: false,
+      message: ideLspInstallErrorText(result, tr),
+      command: typeof result.command === 'string' ? result.command : '',
+      copied: false,
+    }))
+    openGuide(entry, 'install')
   }
   const rowStateOf = (entry) => {
     const status = ideLspStateOf(entry, known, detect.results)
@@ -778,6 +907,7 @@ function IdeLspServersGroup({ tr, store }) {
   }
   // Java 的服务器是插件默认装的那一个：放进同一个列表，带版本检查、一键更新和已安装后的卸载入口。
   const javaUpdate = updates['dsh-lsp-java']
+  const javaStatusLoaded = javaUpdate.status !== null && javaUpdate.status !== undefined
   const javaInstalled = (javaUpdate.status?.installed ?? '') !== ''
   const javaRow = h('div', { key: 'java', className: 'iw-lsp-row iw-lsp-java' }, [
     h('div', { key: 'head', className: 'iw-lsp-head' }, [
@@ -789,6 +919,7 @@ function IdeLspServersGroup({ tr, store }) {
       }, updateTextOf('dsh-lsp-java')),
       h('div', { key: 'actions', className: 'iw-lsp-actions' }, [
         ...updateControlsOf('dsh-lsp-java'),
+        ...(javaStatusLoaded && !javaInstalled ? installControlsOf(IDE_JAVA_LSP_ENTRY) : []),
         javaInstalled ? h('button', {
           key: 'remove',
           type: 'button',
@@ -798,6 +929,7 @@ function IdeLspServersGroup({ tr, store }) {
       ]),
     ]),
     ...updateFeedbackOf('dsh-lsp-java'),
+    ...installFeedbackOf(IDE_JAVA_LSP_ENTRY),
     guideNodeOf(IDE_JAVA_LSP_ENTRY),
   ])
 
@@ -835,12 +967,7 @@ function IdeLspServersGroup({ tr, store }) {
               disabled: detect.pending[entry.id] === true,
               onClick: () => void runDetect([entry]),
             }, detect.pending[entry.id] === true ? tr('settingsLspDetecting') : tr('settingsLspDetect')),
-            installed ? null : h('button', {
-              key: 'install',
-              type: 'button',
-              className: 'iw-btn',
-              onClick: () => openGuide(entry, 'install'),
-            }, tr('settingsLspInstall')),
+            ...(installed ? [] : installControlsOf(entry)),
             h('button', {
               key: 'remove',
               type: 'button',
@@ -851,6 +978,7 @@ function IdeLspServersGroup({ tr, store }) {
         ]),
         h('div', { key: 'desc', className: 'iw-lsp-desc' }, `${entry.start} · ${entry.exts}`),
         ...(showUpdate ? updateFeedbackOf(entry.server) : []),
+        ...installFeedbackOf(entry),
         guideNodeOf(entry),
       ])
     }),
@@ -875,11 +1003,36 @@ function IdeLspServersGroup({ tr, store }) {
 function IdeLspPromptDialog({ tr, store, state, onClose }) {
   const [copyState, setCopyState] = React.useState('')
   const [showManual, setShowManual] = React.useState(false)
+  const [installState, setInstallState] = React.useState({ busy: false, done: false, error: '', command: '', copied: false })
+  const [manualGuideOpen, setManualGuideOpen] = React.useState(false)
   const prompt = state.lspPrompt ?? null
+  React.useEffect(() => {
+    setInstallState({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
+  }, [prompt?.id])
   if (prompt === null) return null
   const entry = IDE_LSP_SERVERS.find((item) => item.id === prompt.id)
   if (entry === undefined) return null
   const guide = ideLspGuide(entry, 'install', tr)
+  const runInstall = () => {
+    if (installState.busy === true) return
+    setInstallState({ busy: true, done: false, error: '', command: '', copied: false })
+    void ideLspInstallQuery(entry.id).then((result) => {
+      if (result.ok === true) {
+        setInstallState({ busy: false, done: true, error: '', command: '', copied: false })
+        setManualGuideOpen(false)
+        return
+      }
+      setInstallState({
+        busy: false,
+        done: false,
+        error: ideLspInstallErrorText(result, tr),
+        command: typeof result.command === 'string' ? result.command : '',
+        copied: false,
+      })
+      setManualGuideOpen(true)
+    })
+  }
   const copy = () => {
     if (guide === '') {
       setCopyState('failed')
@@ -890,6 +1043,8 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
   const close = () => {
     setCopyState('')
     setShowManual(false)
+    setInstallState({ busy: false, done: false, error: '', command: '', copied: false })
+    setManualGuideOpen(false)
     onClose()
   }
   return h('div', {
@@ -906,13 +1061,36 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
   }, [
     h('div', { key: 'title', className: 'iw-setup-title' }, `${tr('lspPromptTitle')}: ${entry.languages}`),
     h('div', { key: 'body', className: 'iw-setup-body' }, h('p', { key: 'p' }, tr('lspPromptBody'))),
-    h('ol', { key: 'steps', className: 'iw-setup-steps' }, [
+    installState.error === '' ? null : h('div', {
+      key: 'install-error',
+      className: 'iw-setup-status failed',
+      role: 'status',
+    }, installState.error),
+    installState.done === true ? h('div', {
+      key: 'install-done',
+      className: 'iw-setup-status success',
+      role: 'status',
+    }, tr('lspInstallSuccess')) : null,
+    installState.command === '' ? null : h('div', { key: 'install-command', className: 'iw-lsp-cmd' }, [
+      h('code', { key: 'text', className: 'iw-lsp-cmd-text' }, installState.command),
+      h('button', {
+        key: 'copy-command',
+        type: 'button',
+        className: 'iw-btn',
+        onClick: () => {
+          const copied = ideCopyToClipboard(installState.command)
+          setInstallState((previous) => ({ ...previous, copied }))
+        },
+      }, installState.copied === true ? tr('settingsLspCommandCopied') : tr('settingsLspCopyCommand')),
+    ]),
+    // 通过「手动安装」展开原来的复制安装引导；安装失败时也会自动展开。
+    manualGuideOpen ? h('ol', { key: 'steps', className: 'iw-setup-steps' }, [
       h('li', { key: 's1' }, [
         tr('lspPromptStepGuide'),
         h('div', { key: 'action', className: 'iw-setup-step-action' }, h('button', {
           key: 'copy',
           type: 'button',
-          className: 'iw-btn primary',
+          className: 'iw-btn',
           onClick: copy,
         }, tr('lspPromptCopy'))),
         copyState === '' ? null : h('div', {
@@ -936,9 +1114,24 @@ function IdeLspPromptDialog({ tr, store, state, onClose }) {
         }) : null,
       ]),
       h('li', { key: 's2' }, tr('lspPromptStepSettings')),
-    ]),
+    ]) : null,
     h('div', { key: 'actions', className: 'iw-setup-actions' }, [
-      h('button', { key: 'close', type: 'button', className: 'iw-btn primary', onClick: close }, tr('setupClose')),
+      installState.done === true ? null : h('button', {
+        key: 'manual-install',
+        type: 'button',
+        className: 'iw-btn',
+        'aria-expanded': manualGuideOpen ? 'true' : 'false',
+        onClick: () => setManualGuideOpen((previous) => !previous),
+      }, manualGuideOpen ? tr('lspManualInstallHide') : tr('lspManualInstall')),
+      installState.done === true ? null : h('button', {
+        key: 'install',
+        type: 'button',
+        className: 'iw-btn iw-setup-cta',
+        disabled: installState.busy === true,
+        'aria-busy': installState.busy === true ? 'true' : undefined,
+        onClick: runInstall,
+      }, installState.busy === true ? tr('lspInstallBusy') : tr('lspInstallButton')),
+      h('button', { key: 'close', type: 'button', className: 'iw-btn', onClick: close }, tr('setupClose')),
     ]),
   ]))
 }

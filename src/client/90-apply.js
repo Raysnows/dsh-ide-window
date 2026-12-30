@@ -1230,7 +1230,7 @@ function apply(ctx) {
   function checkLspUpdateOnEntry() {
     if (lspUpdateChecked) return
     lspUpdateChecked = true
-    void Promise.all(IDE_LSP_UPDATE_PACKAGES.map(async (packageName) => {
+    void Promise.all(IDE_LSP_UPDATE_NOTICE_PACKAGES.map(async (packageName) => {
       const result = await ideLspUpdateQuery('status', packageName)
       return { packageName, result }
     })).then((entries) => {

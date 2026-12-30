@@ -23,7 +23,7 @@ const expected = [
   '/dsh-ide/lsp', '/dsh-ide/grep', '/dsh-ide/diff', '/dsh-ide/jar', '/dsh-ide/status',
   '/dsh-ide/blame', '/dsh-ide/doctor', '/dsh-ide/kinds', '/dsh-ide/log', '/dsh-ide/refs',
   '/dsh-ide/patch', '/dsh-ide/text', '/dsh-ide/diagnostics', '/dsh-ide/theme',
-  '/dsh-ide/lsp-update', '/dsh-ide/lsp-pipeline-update', '/dsh-ide/lsp-budget', '/dsh-ide/lsp-detect', '/dsh-ide/symbols',
+  '/dsh-ide/lsp-update', '/dsh-ide/lsp-install', '/dsh-ide/lsp-pipeline-update', '/dsh-ide/lsp-budget', '/dsh-ide/lsp-detect', '/dsh-ide/symbols',
   '/dsh-ide/plugin-update', '/dsh-ide/git',
 ]
 const checks = [
