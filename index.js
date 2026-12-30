@@ -1033,11 +1033,30 @@ export async function refsWorkspace(payload) {
 }
 
 /**
+ * Whether `base` names the missing parent of a root commit.
+ *
+ * The Git window asks for `<sha>^` as the base of a commit diff; a root commit
+ * has no parent, so rev-parse refuses that spelling. Only that exact
+ * `<target>^` form is treated as a root commit; other revisions stay refused.
+ */
+async function isRootCommitParent(root, base, targetSha) {
+  const match = /^(.+)\^([0-9]*)$/.exec(base)
+  if (match === null) return false
+  const parentSha = await resolveGitCommit(root, match[1])
+  if (parentSha === '' || parentSha !== targetSha) return false
+  const shown = await runCommand('git', ['rev-list', '--parents', '-n', '1', targetSha], root)
+  if (shown.code !== 0) return false
+  return shown.stdout.trim().split(/\s+/).length === 1
+}
+
+/**
  * The patch text of one file against a revision.
  *
  * `base` defaults to `HEAD` (working tree against the last commit); `target`
- * compares two revisions instead. A root commit has no parent, so the fallback
- * asks `git show` for that commit's own patch.
+ * compares two revisions instead. Only a working-tree comparison consults the
+ * current index for "untracked": a commit diff must not depend on the branch
+ * checked out. A root commit has no parent, so its own patch comes from
+ * `git show`.
  */
 export async function patchWorkspace(payload) {
   const { root, rel } = scopeOf(payload)
@@ -1048,7 +1067,12 @@ export async function patchWorkspace(payload) {
   const context = Math.min(Math.max(Number(payload?.context) || 3, 0), 1000000)
   const baseSha = await resolveGitCommit(root, base)
   const targetSha = target === '' ? '' : await resolveGitCommit(root, target)
-  if (baseSha === '' || (target !== '' && targetSha === '')) {
+  if (target !== '' && targetSha === '') {
+    throw new RouteError(400, 'invalid-revision', 'base and target must name commits')
+  }
+  // 根提交没有父提交：客户端传 `<sha>^` 时 base 解析不出来，改用该提交自己的 patch。
+  const rootCommit = baseSha === '' && targetSha !== '' && await isRootCommitParent(root, base, targetSha)
+  if (baseSha === '' && !rootCommit) {
     throw new RouteError(400, 'invalid-revision', 'base and target must name commits')
   }
   // Revision-to-revision patches must not consult the current checkout's index:
@@ -1058,11 +1082,16 @@ export async function patchWorkspace(payload) {
     const tracked = await runCommand('git', ['ls-files', '--error-unmatch', '--', rel], root)
     if (tracked.code !== 0) return { untracked: true, base, target, text: '', truncated: false }
   }
-  let diff = await runCommand('git', [
-    'diff', '--no-color', '--no-ext-diff', `-U${context}`, baseSha,
-    ...(targetSha === '' ? [] : [targetSha]),
-    '--', rel,
-  ], root)
+  let diff
+  if (rootCommit) {
+    diff = await runCommand('git', ['show', '--format=', '--no-ext-diff', '--no-color', `--unified=${context}`, '--patch', targetSha, '--', rel], root)
+  } else {
+    diff = await runCommand('git', [
+      'diff', '--no-color', '--no-ext-diff', `-U${context}`, baseSha,
+      ...(targetSha === '' ? [] : [targetSha]),
+      '--', rel,
+    ], root)
+  }
   if (diff.code !== 0 && targetSha !== '') {
     diff = await runCommand('git', ['show', '--format=', '--no-color', `--unified=${context}`, '--patch', targetSha, '--', rel], root)
   }

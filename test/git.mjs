@@ -536,5 +536,63 @@ try {
   }
 }
 
+// ── 根提交与历史提交 diff 的更多回归场景 ─────────────────────────────
+{
+  const patchBase = mkdtempSync(join(tmpdir(), 'dsh-ide-git-patch-'))
+  const patchRepo = join(patchBase, 'repo')
+  mkdirSync(patchRepo)
+  const gitPatch = (args, cwd = patchRepo) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`)
+    return result.stdout.trim()
+  }
+  try {
+    gitPatch(['init', '-q'])
+    gitPatch(['config', 'user.email', 'test@example.com'])
+    gitPatch(['config', 'user.name', 'Test'])
+    writeFileSync(join(patchRepo, 'README.md'), 'base\n')
+    mkdirSync(join(patchRepo, 'web'), { recursive: true })
+    writeFileSync(join(patchRepo, 'web', 'README.md'), 'web\n')
+    gitPatch(['add', '.'])
+    gitPatch(['commit', '-qm', 'root commit'])
+    const rootSha = gitPatch(['rev-parse', 'HEAD'])
+
+    // 当前分支已删除、历史提交里存在的文件。
+    writeFileSync(join(patchRepo, 'Old.java'), 'class Old {\n}\n')
+    gitPatch(['add', 'Old.java'])
+    gitPatch(['commit', '-qm', 'add Old'])
+    const oldSha = gitPatch(['rev-parse', 'HEAD'])
+    gitPatch(['rm', '-q', 'Old.java'])
+    gitPatch(['commit', '-qm', 'remove Old'])
+
+    // 其他分支在子目录里新增的文件，当前分支索引里没有它。
+    gitPatch(['checkout', '-q', '-b', 'feature/x'])
+    mkdirSync(join(patchRepo, 'web', 'api'), { recursive: true })
+    writeFileSync(join(patchRepo, 'web', 'api', 'Foo.java'), 'class Foo {\n}\n')
+    gitPatch(['add', '.'])
+    gitPatch(['commit', '-qm', 'add Foo'])
+    const featSha = gitPatch(['rev-parse', 'HEAD'])
+    gitPatch(['checkout', '-q', '-'])
+
+    writeFileSync(join(patchRepo, 'README.md'), 'base\nchanged\n')
+
+    const subPatch = await patchWorkspace({ workspaceRoot: join(patchRepo, 'web'), path: 'api/Foo.java', base: `${featSha}^`, target: featSha })
+    check(subPatch.untracked === false && subPatch.text.includes('+class Foo'), 'a subdirectory workspace resolves the commit path relative to itself', subPatch.text.slice(0, 120))
+
+    const deletedPatch = await patchWorkspace({ workspaceRoot: patchRepo, path: 'Old.java', base: `${oldSha}^`, target: oldSha })
+    check(deletedPatch.untracked === false && deletedPatch.text.includes('+class Old'), 'a file deleted on the current branch still shows its historical patch', deletedPatch.text.slice(0, 120))
+
+    const rootPatch = await patchWorkspace({ workspaceRoot: patchRepo, path: 'README.md', base: `${rootSha}^`, target: rootSha })
+    check(rootPatch.untracked === false && rootPatch.text.includes('+base'), 'a root commit returns its own patch', rootPatch.text.slice(0, 120))
+
+    const worktreePatch = await patchWorkspace({ workspaceRoot: patchRepo, path: 'README.md' })
+    check(worktreePatch.untracked === false && worktreePatch.text.includes('+changed'), 'a tracked working-tree change still shows its patch', worktreePatch.text.slice(0, 80))
+
+    const badParent = await fails(patchWorkspace({ workspaceRoot: patchRepo, path: 'web/api/Foo.java', base: `${featSha}^2`, target: featSha }))
+    equal(badParent?.code, 'invalid-revision', 'a missing non-root parent is still refused')
+  } finally {
+    rmSync(patchBase, { recursive: true, force: true })
+  }
+}
 console.log(failures === 0 ? '\nall git checks passed' : `\n${failures} git check(s) failed`)
 process.exit(failures === 0 ? 0 : 1)
